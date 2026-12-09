@@ -98,7 +98,7 @@ namespace FabStack.Cluster.App.ViewModels
         public string StartBlocked { get => startBlocked; private set => SetProperty(ref startBlocked, value); }
         public string UnloadBlocked { get => unloadBlocked; private set => SetProperty(ref unloadBlocked, value); }
 
-        // 탭: 0 Overview, 1 Manual, 2 레시피, 3 알람·이력. DB를 읽는 화면은 열 때 한 번 읽는다
+        // 탭: 0 Overview, 1 Manual, 2 레시피, 3 알람·이력. 레시피는 열 때 한 번 읽고, 알람·이력은 열려 있는 동안 1초마다 다시 읽는다
         public int SelectedTab
         {
             get => selectedTab;
@@ -192,6 +192,8 @@ namespace FabStack.Cluster.App.ViewModels
             ApplyAlarms(snapshot);
             Overview.Apply(snapshot);
             Manual.Apply(snapshot);
+
+            if (SelectedTab == HistoryTab) _ = History.RefreshIfDue();
         }
 
         // 지금 운전자가 할 일 한 줄. 기동부터 배출까지의 순서를 화면에서 따라갈 수 있게 한다

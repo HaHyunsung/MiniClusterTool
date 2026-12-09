@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontSize="12">
     <!-- DataContext: HistoryViewModel. DB에 쌓인 기록을 보는 화면이다.
-         이 탭을 열 때와 [조회]를 누를 때만 DB를 읽는다. 지금 떠 있는 알람은 메인 창 아래 목록에 있다 -->
+         이 탭이 열려 있는 동안 1초마다 DB를 다시 읽어 목록을 고친다(실시간). 지금 떠 있는 알람은 메인 창 아래 목록에도 있다 -->
     <UserControl.Resources>
         <Style x:Key="Panel" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource PanelBrush}" />
@@ -73,7 +73,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 조회 조건 -->
+        <!-- 보는 조건. 고르면 바로 적용된다 -->
         <Border Grid.Row="0" Style="{StaticResource Panel}" Padding="12,8" Margin="0,0,0,8">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Style="{StaticResource FieldLabel}" Text="{Binding StatusText}" />
@@ -84,7 +84,6 @@
                     <TextBlock Style="{StaticResource FieldLabel}" Text="알람 심각도" Margin="20,0,8,0" />
                     <ComboBox Width="100" Height="24" VerticalContentAlignment="Center"
                               ItemsSource="{Binding Severities}" SelectedItem="{Binding SelectedSeverity}" />
-                    <Button Content="조회" Command="{Binding QueryCommand}" Height="26" MinWidth="72" Margin="20,0,0,0" />
                 </StackPanel>
             </DockPanel>
         </Border>

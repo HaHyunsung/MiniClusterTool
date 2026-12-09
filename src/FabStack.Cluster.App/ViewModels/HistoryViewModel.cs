@@ -25,19 +25,21 @@ namespace FabStack.Cluster.App.ViewModels
 
     // 알람·이력 화면. DB에서 읽는다(지금 떠 있는 알람은 메인 창 아래 목록이 메모리에서 보여 준다).
     //
-    // 조회는 화면을 열 때와 [조회]를 누를 때만 한다. 100ms 갱신 주기에 DB를 읽지 않는다.
+    // 실시간 갱신: 이 탭이 열려 있는 동안 1초마다 다시 읽는다(RefreshIfDue). 탭이 닫혀 있으면 읽지 않는다.
     // DB 읽기는 다른 스레드(Task.Run)에서 하고, 결과를 목록에 넣는 것만 화면 스레드에서 한다.
-    // 그래서 이력이 많아도 화면이 멈추지 않는다
+    // 그래서 이력이 많아도 화면이 멈추지 않는다. 목록은 달라진 줄만 고친다(고른 줄과 스크롤 위치가 유지된다)
     public sealed class HistoryViewModel : ObservableObject
     {
         #region Fields
         public const string AllSeverities = "전체";
+        public static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(1);
 
         private readonly IHistoryQueries queries;
         private readonly Func<DateTimeOffset> now;
         private IReadOnlyList<Alarm> loadedAlarms = Array.Empty<Alarm>();
         private PeriodOption selectedPeriod;
         private string selectedSeverity = AllSeverities;
+        private DateTimeOffset lastLoadAt = DateTimeOffset.MinValue;
         private bool isLoading;
         private string statusText = "";
         #endregion
@@ -77,17 +79,8 @@ namespace FabStack.Cluster.App.ViewModels
         public ObservableCollection<LotHistoryRow> Lots { get; } = new();
         public ObservableCollection<WaferHistoryRow> Wafers { get; } = new();
 
-        public bool IsLoading
-        {
-            get => isLoading;
-            private set
-            {
-                if (SetProperty(ref isLoading, value)) QueryCommand.RaiseCanExecuteChanged();
-            }
-        }
-
+        public bool IsLoading { get => isLoading; private set => SetProperty(ref isLoading, value); }
         public string StatusText { get => statusText; private set => SetProperty(ref statusText, value); }
-        public RelayCommand QueryCommand { get; }
         #endregion
 
         #region Constructor
@@ -96,19 +89,25 @@ namespace FabStack.Cluster.App.ViewModels
             this.queries = queries;
             this.now = now ?? (() => DateTimeOffset.Now);
             selectedPeriod = Periods[1];
-
-            QueryCommand = new RelayCommand(() => _ = LoadAsync(), () => !IsLoading);
         }
         #endregion
 
         #region Methods
+        // 화면 갱신 주기(100ms)마다 불린다. 마지막으로 읽은 지 1초가 지났을 때만 다시 읽는다
+        public Task RefreshIfDue()
+        {
+            if (IsLoading || now() - lastLoadAt < RefreshInterval) return Task.CompletedTask;
+
+            return LoadAsync();
+        }
+
         // await 뒤는 부른 스레드(화면 스레드)로 돌아와 이어진다. 그래서 목록을 그대로 고쳐도 된다
         public async Task LoadAsync()
         {
             if (IsLoading) return;
 
             IsLoading = true;
-            StatusText = "조회 중";
+            lastLoadAt = now();
             try
             {
                 DateTimeOffset to = now().AddMinutes(1);
@@ -119,14 +118,10 @@ namespace FabStack.Cluster.App.ViewModels
 
                 loadedAlarms = alarms;
                 ShowAlarms();
+                Sync(Lots, lots.Select(ToRow).ToList());
+                Sync(Wafers, wafers.Select(ToRow).ToList());
 
-                Lots.Clear();
-                foreach (LotRecord lot in lots) Lots.Add(ToRow(lot));
-
-                Wafers.Clear();
-                foreach (WaferHistoryEntry wafer in wafers) Wafers.Add(ToRow(wafer));
-
-                StatusText = $"{now().ToLocalTime():HH:mm:ss} 조회 · 알람 {alarms.Count}건, 랏 {lots.Count}건, 웨이퍼 {wafers.Count}건";
+                StatusText = $"실시간 갱신 · {now().ToLocalTime():HH:mm:ss} · 알람 {alarms.Count}건, 랏 {lots.Count}건, 웨이퍼 {wafers.Count}건";
             }
             catch (Exception exception)
             {
@@ -138,14 +133,28 @@ namespace FabStack.Cluster.App.ViewModels
             }
         }
 
+        // 목록을 새 내용에 맞춘다. 같은 줄은 건드리지 않는다. 보통은 맨 위에 새 줄이 하나 끼어들거나 한 줄의 값이 바뀐다
+        private static void Sync<T>(ObservableCollection<T> target, IReadOnlyList<T> items)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (i >= target.Count) target.Add(items[i]);
+                else if (!Equals(target[i], items[i]))
+                {
+                    if (items.Count > target.Count) target.Insert(i, items[i]);
+                    else target[i] = items[i];
+                }
+            }
+            while (target.Count > items.Count) target.RemoveAt(target.Count - 1);
+        }
+
         private void ShowAlarms()
         {
-            Alarms.Clear();
-            foreach (Alarm alarm in loadedAlarms)
-                if (SelectedSeverity == AllSeverities || alarm.Severity.ToString() == SelectedSeverity)
-                    Alarms.Add(new AlarmHistoryRow(alarm.Severity, Stamp(alarm.RaisedAt),
-                                                   alarm.ClearedAt is DateTimeOffset cleared ? Stamp(cleared) : "활성",
-                                                   alarm.Source, alarm.Code, alarm.Message));
+            Sync(Alarms, loadedAlarms.Where(alarm => SelectedSeverity == AllSeverities || alarm.Severity.ToString() == SelectedSeverity)
+                                     .Select(alarm => new AlarmHistoryRow(alarm.Severity, Stamp(alarm.RaisedAt),
+                                                                          alarm.ClearedAt is DateTimeOffset cleared ? Stamp(cleared) : "활성",
+                                                                          alarm.Source, alarm.Code, alarm.Message))
+                                     .ToList());
         }
 
         private static LotHistoryRow ToRow(LotRecord lot) =>

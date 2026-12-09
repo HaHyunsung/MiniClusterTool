@@ -20,6 +20,7 @@ namespace FabStack.Core.Tests
         private readonly MemoryRecipes recipes = new();
         private readonly MemoryLotRecipes lotRecipes = new();
         private readonly FakeHistoryQueries queries = new();
+        private DateTimeOffset time = Now;
         private readonly MainViewModel main;
         #endregion
 
@@ -28,7 +29,7 @@ namespace FabStack.Core.Tests
         {
             recipes.SaveNewVersion(TestLots.Process("Demo"));
             lotRecipes.SaveNewVersion(new LotRecipe("Demo-Lot", new[] { new LotSlot(1, "Demo"), new LotSlot(2, "Demo") }));
-            main = new MainViewModel(session, recipes, lotRecipes, queries, now: () => Now);
+            main = new MainViewModel(session, recipes, lotRecipes, queries, now: () => time);
         }
         #endregion
 
@@ -401,7 +402,7 @@ namespace FabStack.Core.Tests
             Assert.Equal(1, lotRecipes.GetLatest("Half")!.Version);
         }
 
-        // 알람·이력: 탭을 열 때 한 번 읽고, 심각도는 읽어 온 것을 걸러 보여 주기만 한다
+        // 알람·이력: 읽어 온 것을 표의 줄로 바꾸고, 심각도는 읽어 온 것을 걸러 보여 주기만 한다
         [Fact]
         public async Task History_LoadsOnOpen_FiltersSeverityWithoutQueryingAgain()
         {
@@ -432,6 +433,33 @@ namespace FabStack.Core.Tests
 
             history.SelectedSeverity = HistoryViewModel.AllSeverities;
             Assert.Equal(2, history.Alarms.Count);
+        }
+
+        // 알람·이력 실시간 갱신: 탭이 열려 있는 동안 1초마다 다시 읽고, 달라진 줄만 고친다
+        [Fact]
+        public async Task History_RefreshesEverySecondWhileOpen_KeepsUnchangedRows()
+        {
+            queries.Alarms.Add(new Alarm(Guid.NewGuid(), "ValveFault.OpenTimeout", "PM2.Gate", AlarmSeverity.Alarm, "응답 없음", Now.AddMinutes(-2)));
+            HistoryViewModel history = main.History;
+
+            await history.RefreshIfDue();
+            Assert.Equal(1, queries.Calls);
+            AlarmHistoryRow first = Assert.Single(history.Alarms);
+
+            await history.RefreshIfDue();                               // 1초가 지나지 않았다
+            Assert.Equal(1, queries.Calls);
+
+            time = Now.AddSeconds(1);
+            queries.Alarms.Insert(0, new Alarm(Guid.NewGuid(), "RemoteFault.LinkDown", "TCP", AlarmSeverity.Fatal, "장비와 통신 단절", Now));
+            await history.RefreshIfDue();
+            Assert.Equal(2, queries.Calls);
+            Assert.Equal(new[] { "TCP", "PM2.Gate" }, history.Alarms.Select(row => row.Source));
+            Assert.Same(first, history.Alarms[1]);                      // 그대로인 줄은 새로 만들지 않았다
+
+            time = Now.AddSeconds(10);
+            session.Snapshot = Sample();
+            main.Refresh();                                             // 다른 탭이 열려 있으면 읽지 않는다
+            Assert.Equal(2, queries.Calls);
         }
 
         private static LotSnapshot Lot(LotState state, params SlotSnapshot[] slots) =>
