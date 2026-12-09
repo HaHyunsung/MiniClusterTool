@@ -10,7 +10,7 @@ namespace FabStack.Core.Tests
         #region Fields
         private readonly FakeClock clock;
         private readonly FakeScanCycle scanCycle;
-        private readonly FakeValve valve;
+        private readonly SimValve valve;
         private readonly ModeSelector mode;
         private readonly SampleModule module;
         #endregion
@@ -20,7 +20,7 @@ namespace FabStack.Core.Tests
         {
             clock = new FakeClock();
             scanCycle = new FakeScanCycle(clock, TimeSpan.FromMilliseconds(10));
-            valve = new FakeValve("V1", ValveState.Opened, TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(1), clock, scanCycle);
+            valve = new SimValve("V1", ValveState.Opened, TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(1), clock, scanCycle);
             mode = new ModeSelector(OperationMode.Auto);
             module = new SampleModule("M1", valve, mode, new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(1)), clock, scanCycle);
         }

@@ -1,0 +1,111 @@
+﻿using System;
+using System.Collections.Generic;
+using FabStack.Cluster;
+
+namespace FabStack.Cluster.Simulation
+{
+    // 모의 장치의 동작 시간과 물리 모델 속도
+    public sealed record SimTimings(
+        TimeSpan ScanPeriod,            // 물리 모델이 한 스캔에 진행하는 시간
+        TimeSpan ValveTime,             // 밸브 개폐 시간
+        TimeSpan PumpTime,              // 펌프 기동·정지 시간
+        TimeSpan RobotTime,             // 로봇 Home/Pick/Place 시간
+        TimeSpan DeviceTimeout,         // 장치 응답 타임아웃
+        double PumpRate,                // 초당 감압량
+        double VentRate,                // 초당 승압량
+        double HeaterRampRate)          // 초당 승온량
+    {
+        // 사람이 보기 좋은 속도 (실시간 데모용)
+        public static SimTimings Demo { get; } = new(
+            ScanPeriod: TimeSpan.FromMilliseconds(10),
+            ValveTime: TimeSpan.FromMilliseconds(300),
+            PumpTime: TimeSpan.FromMilliseconds(500),
+            RobotTime: TimeSpan.FromMilliseconds(800),
+            DeviceTimeout: TimeSpan.FromSeconds(3),
+            PumpRate: 500, VentRate: 500, HeaterRampRate: 100);
+    }
+
+    // 미니 클러스터 툴(LL 1 + TM 1 + PM N)의 모의 장치 한 벌.
+    // Devices는 조립용 인터페이스 묶음이고, 나머지 속성은 이상 상황을 주입할 때 쓰는 실제 모의 객체다.
+    public sealed class SimCluster
+    {
+        #region Fields
+        private const double AtmPressure = 760;
+        private const double BasePressure = 0.01;
+        private const double RoomTemperature = 25;
+
+        private readonly SimTimings timings;
+        private readonly IClock clock;
+        private readonly IScanCycle scanCycle;
+        private readonly Dictionary<string, SimValve> valves = new();
+        private readonly Dictionary<string, SimPump> pumps = new();
+        private readonly Dictionary<string, SimVacuumModel> vacuumModels = new();
+        private readonly Dictionary<string, SimHeater> heaters = new();
+        #endregion
+
+        #region Properties
+        public ClusterDevices Devices { get; }
+        public SimRobot Robot { get; }
+        public IReadOnlyDictionary<string, SimValve> Valves => valves;                  // 키: 장치 이름 (예: "LL.Vent")
+        public IReadOnlyDictionary<string, SimPump> Pumps => pumps;                     // 키: 장치 이름 (예: "LL.Pump")
+        public IReadOnlyDictionary<string, SimVacuumModel> VacuumModels => vacuumModels;// 키: 챔버 이름 (예: "LL")
+        public IReadOnlyDictionary<string, SimHeater> Heaters => heaters;               // 키: 챔버 이름 (예: "PM1")
+        #endregion
+
+        #region Constructor
+        public SimCluster(SimTimings timings, int chamberCount, IClock clock, IScanCycle scanCycle)
+        {
+            this.timings = timings;
+            this.clock = clock;
+            this.scanCycle = scanCycle;
+
+            LoadLockDevices loadLock = new LoadLockDevices(Valve("LL.AtmGate"), Valve("LL.VacGate"), Vacuum("LL"));
+
+            Robot = new SimRobot("TM.Robot", RobotState.Unknown, hasWafer: false,
+                                 timings.RobotTime, timings.DeviceTimeout, clock, scanCycle);
+            TransferDevices transfer = new TransferDevices(Robot, Vacuum("TM"));
+
+            List<ProcessDevices> chambers = new();
+            for (int i = 1; i <= chamberCount; i++)
+            {
+                string name = $"PM{i}";
+                SimValve gate = Valve($"{name}.Gate");
+                VacuumDevices vacuum = Vacuum(name);
+                SimHeater heater = new SimHeater($"{name}.Heater", RoomTemperature, timings.HeaterRampRate, tolerance: 1,
+                                                 timings.ScanPeriod, scanCycle);
+                heaters.Add(name, heater);
+                IValve[] gases = { Valve($"{name}.Gas1"), Valve($"{name}.Gas2"), Valve($"{name}.Gas3") };
+
+                chambers.Add(new ProcessDevices(gate, vacuum, heater, gases));
+            }
+
+            Devices = new ClusterDevices(loadLock, transfer, chambers);
+        }
+        #endregion
+
+        #region Methods
+        private SimValve Valve(string name)
+        {
+            SimValve valve = new SimValve(name, ValveState.Closed, timings.ValveTime, timings.DeviceTimeout, clock, scanCycle);
+            valves.Add(name, valve);
+            return valve;
+        }
+
+        // 펌프·펌핑 밸브·벤트·압력 센서와 그 사이의 물리 모델. 초기 압력은 대기압
+        private VacuumDevices Vacuum(string chamberName)
+        {
+            SimPump pump = new SimPump($"{chamberName}.Pump", PumpState.Stopped, timings.PumpTime, timings.DeviceTimeout, clock, scanCycle);
+            pumps.Add(pump.Name, pump);
+            SimValve pumpValve = Valve($"{chamberName}.PumpValve");
+            SimValve ventValve = Valve($"{chamberName}.Vent");
+            SimAnalogSensor pressure = new SimAnalogSensor($"{chamberName}.Pressure", AtmPressure, -1, 1000, scanCycle);
+
+            vacuumModels.Add(chamberName, new SimVacuumModel(pressure, pump, pumpValve, ventValve,
+                                                             timings.PumpRate, timings.VentRate, BasePressure, AtmPressure,
+                                                             timings.ScanPeriod, scanCycle));
+
+            return new VacuumDevices(pump, pumpValve, ventValve, pressure);
+        }
+        #endregion
+    }
+}

@@ -1,15 +1,15 @@
 ﻿using System;
 using FabStack.Core;
 
-namespace FabStack.Core.Tests
+namespace FabStack.Cluster.Simulation
 {
     // 가짜 물리: 스캔마다 펌프·밸브 상태를 보고 압력 센서 값을 선형으로 바꾼다.
     // 펌프 Running AND 펌핑 밸브 Opened AND 벤트 Closed → 감압. 벤트 Opened → 승압.
-    // 시뮬레이터(4주차)가 이 모델을 가져간다.
-    public sealed class FakeVacuumModel
+    // 테스트와 시뮬레이터가 같이 쓴다.
+    public sealed class SimVacuumModel
     {
         #region Fields
-        private readonly FakeAnalogSensor sensor;
+        private readonly SimAnalogSensor sensor;
         private readonly IPump pump;
         private readonly IValve pumpValve;
         private readonly IValve ventValve;
@@ -25,7 +25,7 @@ namespace FabStack.Core.Tests
         #endregion
 
         #region Constructor
-        public FakeVacuumModel(FakeAnalogSensor sensor, IPump pump, IValve pumpValve, IValve ventValve,
+        public SimVacuumModel(SimAnalogSensor sensor, IPump pump, IValve pumpValve, IValve ventValve,
                                double pumpRate, double ventRate, double basePressure, double atmPressure,
                                TimeSpan scanPeriod, IScanCycle scanCycle)
         {

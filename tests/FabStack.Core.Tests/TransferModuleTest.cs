@@ -14,14 +14,14 @@ namespace FabStack.Core.Tests
 
         private readonly FakeClock clock;
         private readonly FakeScanCycle scanCycle;
-        private readonly FakeValve llGate;
-        private readonly FakeValve pmGate;
-        private readonly FakeRobot robot;
-        private readonly FakePump pump;
-        private readonly FakeValve pumpValve;
-        private readonly FakeValve ventValve;
-        private readonly FakeAnalogSensor pressure;
-        private readonly FakeVacuumModel physics;
+        private readonly SimValve llGate;
+        private readonly SimValve pmGate;
+        private readonly SimRobot robot;
+        private readonly SimPump pump;
+        private readonly SimValve pumpValve;
+        private readonly SimValve ventValve;
+        private readonly SimAnalogSensor pressure;
+        private readonly SimVacuumModel physics;
         private readonly VacuumChamber chamber;
         private readonly ModeSelector mode;
         private readonly TransferModule tm;
@@ -37,14 +37,14 @@ namespace FabStack.Core.Tests
             clock = new FakeClock();
             scanCycle = new FakeScanCycle(clock, scan);
 
-            llGate = new FakeValve("LL.VacGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pmGate = new FakeValve("PM1.Gate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            robot = new FakeRobot("TM.Robot", RobotState.Unknown, hasWafer: false, working, deviceTimeout, clock, scanCycle);
-            pump = new FakePump("TM.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
-            pumpValve = new FakeValve("TM.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            ventValve = new FakeValve("TM.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pressure = new FakeAnalogSensor("TM.Pressure", 760, -1, 1000, scanCycle);
-            physics = new FakeVacuumModel(pressure, pump, pumpValve, ventValve,
+            llGate = new SimValve("LL.VacGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pmGate = new SimValve("PM1.Gate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            robot = new SimRobot("TM.Robot", RobotState.Unknown, hasWafer: false, working, deviceTimeout, clock, scanCycle);
+            pump = new SimPump("TM.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
+            pumpValve = new SimValve("TM.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            ventValve = new SimValve("TM.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pressure = new SimAnalogSensor("TM.Pressure", 760, -1, 1000, scanCycle);
+            physics = new SimVacuumModel(pressure, pump, pumpValve, ventValve,
                                           pumpRate: 400, ventRate: 400, basePressure: 0.01, atmPressure: 760,
                                           scan, scanCycle);
 

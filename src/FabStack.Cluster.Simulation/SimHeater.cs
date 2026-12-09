@@ -1,10 +1,10 @@
 ﻿using FabStack.Core;
 using System;
 
-namespace FabStack.Core.Tests
+namespace FabStack.Cluster.Simulation
 {
     // 가짜 히터: 스캔마다 승온율만큼 목표 온도로 접근한다. 꺼지면 같은 속도로 상온까지 식는다.
-    public class FakeHeater : IHeater
+    public class SimHeater : IHeater
     {
         #region Fields
         private readonly double ambient;         // 상온 (초기 온도)
@@ -14,7 +14,7 @@ namespace FabStack.Core.Tests
         #endregion
 
         #region Constructor
-        public FakeHeater(string name, double initTemperature, double rampRate, double tolerance, TimeSpan scanPeriod, IScanCycle scanCycle)
+        public SimHeater(string name, double initTemperature, double rampRate, double tolerance, TimeSpan scanPeriod, IScanCycle scanCycle)
         {
             OnPermissive = new Permissive();
             State = HeaterState.Off;

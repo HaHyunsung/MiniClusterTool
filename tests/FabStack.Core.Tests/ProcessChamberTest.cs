@@ -10,14 +10,14 @@ namespace FabStack.Core.Tests
         #region Fields
         private readonly FakeClock clock;
         private readonly FakeScanCycle scanCycle;
-        private readonly FakeValve gate;
-        private readonly FakePump pump;
-        private readonly FakeValve pumpValve;
-        private readonly FakeValve ventValve;
-        private readonly FakeAnalogSensor pressure;
-        private readonly FakeHeater heater;
-        private readonly FakeValve[] gases;
-        private readonly FakeVacuumModel physics;
+        private readonly SimValve gate;
+        private readonly SimPump pump;
+        private readonly SimValve pumpValve;
+        private readonly SimValve ventValve;
+        private readonly SimAnalogSensor pressure;
+        private readonly SimHeater heater;
+        private readonly SimValve[] gases;
+        private readonly SimVacuumModel physics;
         private readonly VacuumChamber chamber;
         private readonly ModeSelector mode;
         private readonly ProcessChamber pm;
@@ -34,19 +34,19 @@ namespace FabStack.Core.Tests
             clock = new FakeClock();
             scanCycle = new FakeScanCycle(clock, scan);
 
-            gate = new FakeValve("PM1.Gate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pump = new FakePump("PM1.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
-            pumpValve = new FakeValve("PM1.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            ventValve = new FakeValve("PM1.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pressure = new FakeAnalogSensor("PM1.Pressure", 760, -1, 1000, scanCycle);
-            heater = new FakeHeater("PM1.Heater", initTemperature: 25, rampRate: 500, tolerance: 1, scan, scanCycle);
+            gate = new SimValve("PM1.Gate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pump = new SimPump("PM1.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
+            pumpValve = new SimValve("PM1.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            ventValve = new SimValve("PM1.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pressure = new SimAnalogSensor("PM1.Pressure", 760, -1, 1000, scanCycle);
+            heater = new SimHeater("PM1.Heater", initTemperature: 25, rampRate: 500, tolerance: 1, scan, scanCycle);
             gases = new[]
             {
-                new FakeValve("PM1.Gas1", ValveState.Closed, working, deviceTimeout, clock, scanCycle),
-                new FakeValve("PM1.Gas2", ValveState.Closed, working, deviceTimeout, clock, scanCycle),
-                new FakeValve("PM1.Gas3", ValveState.Closed, working, deviceTimeout, clock, scanCycle)
+                new SimValve("PM1.Gas1", ValveState.Closed, working, deviceTimeout, clock, scanCycle),
+                new SimValve("PM1.Gas2", ValveState.Closed, working, deviceTimeout, clock, scanCycle),
+                new SimValve("PM1.Gas3", ValveState.Closed, working, deviceTimeout, clock, scanCycle)
             };
-            physics = new FakeVacuumModel(pressure, pump, pumpValve, ventValve,
+            physics = new SimVacuumModel(pressure, pump, pumpValve, ventValve,
                                           pumpRate: 400, ventRate: 400, basePressure: 0.01, atmPressure: 760,
                                           scan, scanCycle);
 

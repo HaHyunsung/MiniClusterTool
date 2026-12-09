@@ -16,11 +16,14 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="FabStack.Cluster.Simulation" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FabStack.Core\FabStack.Core.csproj" />
     <ProjectReference Include="..\..\src\FabStack.Cluster.Domain\FabStack.Cluster.Domain.csproj" />
+    <ProjectReference Include="..\..\src\FabStack.Cluster.Simulation\FabStack.Cluster.Simulation.csproj" />
+    <ProjectReference Include="..\..\src\FabStack.Cluster.Infrastructure\FabStack.Cluster.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

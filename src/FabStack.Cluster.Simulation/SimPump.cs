@@ -1,8 +1,8 @@
-﻿namespace FabStack.Core.Tests
+﻿namespace FabStack.Cluster.Simulation
 {
-    // 테스트에서 모듈에 꽂는 대역 펌프. FakeValve와 같은 구조다.
+    // 모의 펌프. SimValve와 같은 구조다.
     // Run/Stop 명령 후 workingTime이 지나면 Running/Stopped로 바뀐다.
-    public class FakePump : IPump
+    public class SimPump : IPump
     {
         #region Fields
         private readonly TimeSpan workingTime;
@@ -11,7 +11,7 @@
         #endregion
 
         #region Constructor
-        public FakePump(string name, PumpState initState, TimeSpan workingTime, TimeSpan timeoutTime, IClock clock, IScanCycle scanCycle)
+        public SimPump(string name, PumpState initState, TimeSpan workingTime, TimeSpan timeoutTime, IClock clock, IScanCycle scanCycle)
         {
             RunPermissive = new Permissive();
             StopPermissive = new Permissive();
@@ -29,7 +29,7 @@
         #region Properties
         public string Name { get; }
 
-        public bool RespondsToCommand { get; set; } = true;   // 테스트 중간에 끌 수 있음
+        public bool RespondsToCommand { get; set; } = true;   // false면 명령을 받고도 응답하지 않는다 (이상 상황 주입)
 
         public Permissive RunPermissive { get; }
 

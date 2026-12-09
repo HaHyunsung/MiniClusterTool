@@ -10,13 +10,13 @@ namespace FabStack.Core.Tests
         #region Fields
         private readonly FakeClock clock;
         private readonly FakeScanCycle scanCycle;
-        private readonly FakeValve atmGate;
-        private readonly FakeValve vacGate;
-        private readonly FakePump pump;
-        private readonly FakeValve pumpValve;
-        private readonly FakeValve ventValve;
-        private readonly FakeAnalogSensor pressure;
-        private readonly FakeVacuumModel physics;
+        private readonly SimValve atmGate;
+        private readonly SimValve vacGate;
+        private readonly SimPump pump;
+        private readonly SimValve pumpValve;
+        private readonly SimValve ventValve;
+        private readonly SimAnalogSensor pressure;
+        private readonly SimVacuumModel physics;
         private readonly VacuumChamber chamber;
         private readonly ModeSelector mode;
         private readonly LoadLock loadLock;
@@ -32,13 +32,13 @@ namespace FabStack.Core.Tests
             clock = new FakeClock();
             scanCycle = new FakeScanCycle(clock, scan);
 
-            atmGate = new FakeValve("LL.AtmGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            vacGate = new FakeValve("LL.VacGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pump = new FakePump("LL.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
-            pumpValve = new FakeValve("LL.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            ventValve = new FakeValve("LL.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pressure = new FakeAnalogSensor("LL.Pressure", 760, -1, 1000, scanCycle);
-            physics = new FakeVacuumModel(pressure, pump, pumpValve, ventValve,
+            atmGate = new SimValve("LL.AtmGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            vacGate = new SimValve("LL.VacGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pump = new SimPump("LL.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
+            pumpValve = new SimValve("LL.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            ventValve = new SimValve("LL.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pressure = new SimAnalogSensor("LL.Pressure", 760, -1, 1000, scanCycle);
+            physics = new SimVacuumModel(pressure, pump, pumpValve, ventValve,
                                           pumpRate: 400, ventRate: 400, basePressure: 0.01, atmPressure: 760,
                                           scan, scanCycle);
 

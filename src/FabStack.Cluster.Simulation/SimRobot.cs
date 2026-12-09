@@ -2,9 +2,9 @@
 using System;
 using System.Collections.Generic;
 
-namespace FabStack.Core.Tests
+namespace FabStack.Cluster.Simulation
 {
-    public class FakeRobot : IRobot
+    public class SimRobot : IRobot
     {
         #region Fields
         private enum Motion { None, Pick, Place }
@@ -17,7 +17,7 @@ namespace FabStack.Core.Tests
         #endregion
 
         #region Constructor
-        public FakeRobot(string name, RobotState initState, bool hasWafer, TimeSpan workingTime, TimeSpan timeoutTime, IClock clock, IScanCycle scanCycle)
+        public SimRobot(string name, RobotState initState, bool hasWafer, TimeSpan workingTime, TimeSpan timeoutTime, IClock clock, IScanCycle scanCycle)
         {
             HomePermissive = new Permissive();
             State = initState;
@@ -35,7 +35,7 @@ namespace FabStack.Core.Tests
         #region Properties
         public string Name { get; }
 
-        public bool RespondsToCommand { get; set; } = true;   // 테스트 중간에 끌 수 있음
+        public bool RespondsToCommand { get; set; } = true;   // false면 명령을 받고도 응답하지 않는다 (이상 상황 주입)
 
         public Permissive HomePermissive { get; }
 

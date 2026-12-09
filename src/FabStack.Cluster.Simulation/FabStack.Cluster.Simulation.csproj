@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="FabStack.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FabStack.Core\FabStack.Core.csproj" />
+    <ProjectReference Include="..\FabStack.Cluster.Domain\FabStack.Cluster.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

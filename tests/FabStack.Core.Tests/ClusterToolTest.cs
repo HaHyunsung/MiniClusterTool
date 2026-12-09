@@ -18,7 +18,7 @@ namespace FabStack.Core.Tests
         private readonly FakeClock clock = new();
         private readonly FakeScanCycle scanCycle;
         private readonly ModeSelector mode = new(OperationMode.Auto);
-        private readonly Dictionary<string, FakeValve> vents = new();   // 챔버 이름 → 벤트 밸브 (이상 상황 주입용)
+        private readonly Dictionary<string, SimValve> vents = new();   // 챔버 이름 → 벤트 밸브 (이상 상황 주입용)
 
         private LoadLock loadLock = null!;
         private TransferModule tm = null!;
@@ -36,16 +36,16 @@ namespace FabStack.Core.Tests
         #endregion
 
         #region Methods
-        private FakeValve Valve(string name) => new FakeValve(name, ValveState.Closed, Working, DeviceTimeout, clock, scanCycle);
+        private SimValve Valve(string name) => new SimValve(name, ValveState.Closed, Working, DeviceTimeout, clock, scanCycle);
 
         // 펌프·펌핑 밸브·벤트·압력 센서·물리 모델을 만들어 챔버로 묶는다. 초기 압력은 대기압
         private VacuumChamber Chamber(string name)
         {
-            FakePump pump = new FakePump($"{name}.Pump", PumpState.Stopped, Working, DeviceTimeout, clock, scanCycle);
-            FakeValve pumpValve = Valve($"{name}.PumpValve");
-            FakeValve ventValve = Valve($"{name}.Vent");
-            FakeAnalogSensor pressure = new FakeAnalogSensor($"{name}.Pressure", 760, -1, 1000, scanCycle);
-            _ = new FakeVacuumModel(pressure, pump, pumpValve, ventValve,
+            SimPump pump = new SimPump($"{name}.Pump", PumpState.Stopped, Working, DeviceTimeout, clock, scanCycle);
+            SimValve pumpValve = Valve($"{name}.PumpValve");
+            SimValve ventValve = Valve($"{name}.Vent");
+            SimAnalogSensor pressure = new SimAnalogSensor($"{name}.Pressure", 760, -1, 1000, scanCycle);
+            _ = new SimVacuumModel(pressure, pump, pumpValve, ventValve,
                                     pumpRate: 4000, ventRate: 4000, basePressure: 0.01, atmPressure: 760,
                                     Scan, scanCycle);
             vents.Add(name, ventValve);
@@ -58,10 +58,10 @@ namespace FabStack.Core.Tests
 
         private ProcessChamber Pm(string name, TransitionTimeouts timeouts)
         {
-            FakeValve gate = Valve($"{name}.Gate");
+            SimValve gate = Valve($"{name}.Gate");
             VacuumChamber chamber = Chamber(name);
-            FakeHeater heater = new FakeHeater($"{name}.Heater", initTemperature: 25, rampRate: 500, tolerance: 1, Scan, scanCycle);
-            FakeValve[] gases = { Valve($"{name}.Gas1"), Valve($"{name}.Gas2"), Valve($"{name}.Gas3") };
+            SimHeater heater = new SimHeater($"{name}.Heater", initTemperature: 25, rampRate: 500, tolerance: 1, Scan, scanCycle);
+            SimValve[] gases = { Valve($"{name}.Gas1"), Valve($"{name}.Gas2"), Valve($"{name}.Gas3") };
 
             return new ProcessChamber(name, gate, chamber, heater, gases, mode, timeouts, clock, scanCycle);
         }
@@ -73,7 +73,7 @@ namespace FabStack.Core.Tests
 
             loadLock = new LoadLock("LL", Valve("LL.AtmGate"), Valve("LL.VacGate"), Chamber("LL"), mode, moduleTimeouts, clock, scanCycle);
 
-            FakeRobot robot = new FakeRobot("TM.Robot", RobotState.Unknown, hasWafer: false, Working, DeviceTimeout, clock, scanCycle);
+            SimRobot robot = new SimRobot("TM.Robot", RobotState.Unknown, hasWafer: false, Working, DeviceTimeout, clock, scanCycle);
             tm = new TransferModule("TM", robot, Chamber("TM"), mode, moduleTimeouts, clock, scanCycle);
 
             pm1 = Pm("PM1", moduleTimeouts);
