@@ -13,7 +13,7 @@ namespace FabStack.Cluster
     // - 새 웨이퍼는 빈 PM이 있을 때만 LL에 넣는다(LL이 한 자리라 교착 방지).
     // - 이송은 로봇이 하나라 한 번에 하나씩, 공정은 PM마다 병렬로 돈다.
     // - 모듈 Fault: 고장 난 모듈은 스스로 Abort한다. 장비는 새 이송을 멈추고,
-    //   공정 중인 PM이 공정을 마치면 전체를 Abort한다.
+    //   공정 중인 PM이 공정을 마치면 전체를 Abort한다. 공정 중인 PM이 없으면(Homing 중 등) 바로 Abort한다.
     public sealed class ClusterTool : ModuleBase
     {
         #region Fields
@@ -24,6 +24,9 @@ namespace FabStack.Cluster
         private readonly RobotStation loadLockStation;
         private readonly Dictionary<ProcessChamber, RobotStation> chamberStations = new();
         private readonly Dictionary<ProcessChamber, int> processBaselines = new();   // 공정 요청 시점의 ProcessCount
+        private readonly Dictionary<ProcessChamber, DateTimeOffset> processStarts = new();   // 공정 시작 시각 (처리 이력용)
+        private readonly IWaferHistoryLog? history;
+        private readonly IClock clock;                  // 처리 이력 시각용 (상태머신의 이력 시각과 같은 예외)
         #endregion
 
         #region Properties
@@ -41,7 +44,8 @@ namespace FabStack.Cluster
         #region Constructor
         public ClusterTool(string name, LoadLock loadLock, TransferModule transferModule, IReadOnlyList<ProcessChamber> processChambers,
                            Cassette cassette, ProcessRecipe recipe,
-                           ModeSelector mode, TransitionTimeouts timeouts, IClock clock, IScanCycle scanCycle)
+                           ModeSelector mode, TransitionTimeouts timeouts, IClock clock, IScanCycle scanCycle,
+                           IWaferHistoryLog? history = null)
             : base(name, mode, timeouts, clock, scanCycle)
         {
             this.loadLock = loadLock;
@@ -49,6 +53,8 @@ namespace FabStack.Cluster
             this.processChambers = processChambers;
             Cassette = cassette;
             Recipe = recipe;
+            this.history = history;
+            this.clock = clock;
 
             modules.Add(loadLock);
             modules.Add(transferModule);
@@ -80,7 +86,8 @@ namespace FabStack.Cluster
         private void ToolScan()
         {
             if (Fault is null) return;
-            if (State is not (OperationState.Idle or OperationState.Running or OperationState.Stopping)) return;
+            if (State is not (OperationState.Homing or OperationState.Idle or OperationState.Running
+                              or OperationState.Pausing or OperationState.Stopping or OperationState.SemiAuto)) return;
             if (processChambers.Any(pm => pm.ProcessRequested)) return;
 
             Abort();
@@ -100,6 +107,7 @@ namespace FabStack.Cluster
                 if (!IsProcessDone(pm)) continue;
                 pm.Wafer!.State = WaferState.Processed;
                 pm.Wafer.ProcessedBy = pm.Name;
+                Record(pm, WaferResult.Processed);
             }
         }
 
@@ -133,6 +141,7 @@ namespace FabStack.Cluster
             processBaselines[pm] = pm.ProcessCount;
             yield return new Step($"{pm.Name} 공정 요청", Action: () => pm.RequestProcess(Recipe));
             if (pm.Wafer is not null) pm.Wafer.State = WaferState.Processing;
+            processStarts[pm] = clock.Now;
         }
 
         // PM → LL → 카세트
@@ -159,9 +168,23 @@ namespace FabStack.Cluster
             loadLock.Wafer = null;
         }
 
-        // 모듈은 전파된 Abort로 각자 정지한다. 장비가 따로 할 일은 없다
+        // 처리 이력 한 건. 공정을 시작한 PM에만 남는다
+        private void Record(ProcessChamber pm, WaferResult result)
+        {
+            if (pm.Wafer is null || !processStarts.Remove(pm, out DateTimeOffset startedAt)) return;
+
+            history?.Record(new WaferProcessRecord(Cassette.Id, pm.Wafer.Id, Recipe.Name, Recipe.Version, pm.Name,
+                                                   startedAt, clock.Now, result));
+        }
+
+        // 모듈은 전파된 Abort로 각자 정지한다. 장비는 처리 이력만 정리한다:
+        // 공정을 마친 웨이퍼는 완료로, 공정 중에 멈춘 웨이퍼는 중단으로 남긴다
         protected override IEnumerable<Step> Aborting()
         {
+            MarkProcessed();
+            foreach (ProcessChamber pm in processChambers)
+                if (pm.Wafer is not null && pm.Wafer.State == WaferState.Processing)
+                    Record(pm, WaferResult.Aborted);
             yield break;
         }
 

@@ -15,6 +15,7 @@ namespace FabStack.Core
         public OperationState State => StateMachine.State;
         public IReadOnlyList<StateTransition> History => StateMachine.History;
         public Step? CurrentStep => StateMachine.CurrentStep;
+        public IReadOnlyList<IFaultSource> Components => components;    // 하위 장치 (알람 계층이 Fault를 모을 때 읽는다)
         public Fault? Fault { get; private set; }             // 이 모듈에서 처음 생긴 Fault (출처 포함)
         public bool StandStill =>
             (State is OperationState.Aborted or OperationState.Homed or OperationState.Paused or OperationState.Stopped)

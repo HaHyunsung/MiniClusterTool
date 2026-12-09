@@ -19,6 +19,7 @@ namespace FabStack.Core.Tests
         private readonly FakeScanCycle scanCycle;
         private readonly ModeSelector mode = new(OperationMode.Auto);
         private readonly Dictionary<string, SimValve> vents = new();   // 챔버 이름 → 벤트 밸브 (이상 상황 주입용)
+        private readonly Dictionary<string, SimPump> pumps = new();    // 챔버 이름 → 펌프 (이상 상황 주입용)
 
         private LoadLock loadLock = null!;
         private TransferModule tm = null!;
@@ -49,6 +50,7 @@ namespace FabStack.Core.Tests
                                     pumpRate: 4000, ventRate: 4000, basePressure: 0.01, atmPressure: 760,
                                     Scan, scanCycle);
             vents.Add(name, ventValve);
+            pumps.Add(name, pump);
 
             return new VacuumChamber(name, pump, pumpValve, ventValve, pressure,
                                      new VacuumSetpoints(VacuumLimit: 0.1, AtmosphereLimit: 750,
@@ -174,6 +176,28 @@ namespace FabStack.Core.Tests
             Assert.Equal(OperationState.Aborted, pm2.State);
             Assert.Equal(24, cassette.Slots.Count(w => w is not null)); // 나머지 24매는 카세트에 그대로
             Assert.False(tool.Home());                                  // Fault 해제 전에는 Home 거부
+        }
+
+        [Fact]
+        public void FaultDuringHoming_ToolAborts_AndHomesAgainAfterClear()
+        {
+            Build(waferCount: 1, holdTime: TimeSpan.FromMilliseconds(300));
+            Assert.True(tool.Abort());
+            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(3));
+
+            pumps["LL"].RespondsToCommand = false;                      // LL 홈 중 펌프 기동이 응답하지 않는다
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(10));
+
+            Assert.NotNull(tool.Fault);
+            Assert.Equal("LL.Pump", tool.Fault.Source);
+            Assert.False(tool.Home());                                  // Fault 해제 전에는 거부
+
+            pumps["LL"].RespondsToCommand = true;
+            tool.ClearFault();
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
+            Assert.Null(tool.Fault);
         }
 
         [Fact]

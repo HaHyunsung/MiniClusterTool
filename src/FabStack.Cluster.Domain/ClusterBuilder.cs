@@ -10,7 +10,8 @@ namespace FabStack.Cluster
         TransitionTimeouts ModuleTimeouts,
         TransitionTimeouts ToolTimeouts,
         ProcessRecipe Recipe,
-        int WaferCount);
+        int WaferCount,
+        string CassetteId = "CST");
 
     // 장치 묶음으로 모듈과 장비를 조립한다.
     // 스캔은 등록 순서대로 돌기 때문에 장치 → 모듈 → 장비 순서로 만들어야 한다.
@@ -18,7 +19,8 @@ namespace FabStack.Cluster
     public static class ClusterBuilder
     {
         public static ClusterTool Build(ClusterDevices devices, ClusterSettings settings,
-                                        ModeSelector mode, IClock clock, IScanCycle scanCycle)
+                                        ModeSelector mode, IClock clock, IScanCycle scanCycle,
+                                        IWaferHistoryLog? history = null)
         {
             LoadLock loadLock = new LoadLock("LL", devices.LoadLock.AtmGate, devices.LoadLock.VacGate,
                                              Chamber("LL", devices.LoadLock.Vacuum, settings),
@@ -38,8 +40,8 @@ namespace FabStack.Cluster
             }
 
             return new ClusterTool("Tool", loadLock, transferModule, processChambers,
-                                   new Cassette(settings.WaferCount), settings.Recipe,
-                                   mode, settings.ToolTimeouts, clock, scanCycle);
+                                   new Cassette(settings.WaferCount, settings.CassetteId), settings.Recipe,
+                                   mode, settings.ToolTimeouts, clock, scanCycle, history);
         }
 
         private static VacuumChamber Chamber(string name, VacuumDevices vacuum, ClusterSettings settings) =>

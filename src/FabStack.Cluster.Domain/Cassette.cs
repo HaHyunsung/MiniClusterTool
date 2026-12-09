@@ -12,6 +12,7 @@ namespace FabStack.Cluster
         #endregion
 
         #region Properties
+        public string Id { get; }                           // 카세트 식별자 (처리 이력에서 같은 웨이퍼 번호를 구분)
         public IReadOnlyList<Wafer?> Slots => slots;        // 지금 슬롯에 있는 웨이퍼 (꺼내 갔으면 null)
         public IReadOnlyList<Wafer> Wafers => wafers;       // 이 카세트에 속한 전체 웨이퍼 (위치 무관)
 
@@ -49,8 +50,9 @@ namespace FabStack.Cluster
         #endregion
 
         #region Constructor
-        public Cassette(int slotCount)
+        public Cassette(int slotCount, string id = "CST")
         {
+            Id = id;
             slots = new Wafer?[slotCount];
             for (int i = 0; i < slotCount; i++)
             {
