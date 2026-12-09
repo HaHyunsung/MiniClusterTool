@@ -100,7 +100,7 @@ namespace FabStack.Core.Tests
             Assert.Equal("LL 대기측 문 닫힘", snapshot.Lot.LoadBlocked);
             Assert.Equal(new ToolLayout(3, new[] { new ChamberLayout("PM1", 3), new ChamberLayout("PM2", 3) }).Chambers, session.Layout.Chambers);
 
-            Assert.Equal(new[] { "LL.AtmGate", "LL.VacGate", "LL.Elevator", "LL.Pump", "LL.PumpValve", "LL.Vent", "LL.Pressure" },
+            Assert.Equal(new[] { "LL.AtmGate", "LL.VacGate", "LL.Lift", "LL.Pump", "LL.PumpValve", "LL.Vent", "LL.Pressure" },
                          snapshot.LoadLock.Module.Devices.Select(device => device.Name));
             Assert.Equal("TM.Robot", snapshot.Transfer.Module.Devices[0].Name);
             Assert.Equal(new[] { "PM1", "PM2" }, snapshot.Chambers.Select(chamber => chamber.Module.Name));
@@ -188,41 +188,41 @@ namespace FabStack.Core.Tests
 
         // Z축 수동 조작: 원점 복귀 뒤에 정해진 자리(슬롯, 로드 위치)로만 보낸다
         [Fact]
-        public void ManualElevator_HomeThenMoveToSlot_SnapshotShowsSlotAtRobotLevel()
+        public void ManualLift_HomeThenMoveToSlot_SnapshotShowsSlotAtRobotLevel()
         {
             AbortAndWait();
             Assert.True(session.ChangeMode(OperationMode.Manual).Accepted);
 
-            DeviceCommand toSlot = new DeviceCommand("LL.Elevator", DeviceAction.MoveToSlot);
-            DeviceActionSnapshot blocked = ActionOf("LL", "LL.Elevator", DeviceAction.MoveToSlot);
+            DeviceCommand toSlot = new DeviceCommand("LL.Lift", DeviceAction.MoveToSlot);
+            DeviceActionSnapshot blocked = ActionOf("LL", "LL.Lift", DeviceAction.MoveToSlot);
             Assert.False(blocked.Allowed);
             Assert.Contains("원점 복귀 전", blocked.BlockedReason);
             Assert.False(session.Execute(toSlot with { Target = 3 }).Accepted);
 
-            Assert.True(session.Execute(new DeviceCommand("LL.Elevator", DeviceAction.Home)).Accepted);
-            RunUntil(() => sim.Elevator.State == AxisState.Ready, TimeSpan.FromSeconds(5));
-            Assert.True(session.Read().LoadLock.Elevator.AtLoadPosition);
-            Assert.Null(session.Read().LoadLock.Elevator.Slot);
+            Assert.True(session.Execute(new DeviceCommand("LL.Lift", DeviceAction.Home)).Accepted);
+            RunUntil(() => sim.Lift.State == AxisState.Ready, TimeSpan.FromSeconds(5));
+            Assert.True(session.Read().LoadLock.Lift.AtLoadPosition);
+            Assert.Null(session.Read().LoadLock.Lift.Slot);
 
             Assert.False(session.Execute(toSlot).Accepted);                     // 슬롯 번호 없음
             Assert.False(session.Execute(toSlot with { Target = 99 }).Accepted);// 없는 슬롯
             CommandResult moved = session.Execute(toSlot with { Target = 3 });
             Assert.True(moved.Accepted);
             Assert.Contains("슬롯 3", moved.Message);
-            RunUntil(() => session.Read().LoadLock.Elevator.Slot == 3, TimeSpan.FromSeconds(5));
+            RunUntil(() => session.Read().LoadLock.Lift.Slot == 3, TimeSpan.FromSeconds(5));
 
-            ElevatorSnapshot z = session.Read().LoadLock.Elevator;
+            LiftSnapshot z = session.Read().LoadLock.Lift;
             Assert.Equal(40, z.Position);
             Assert.Equal(AxisState.Ready, z.State);
-            Assert.Contains("슬롯 3", session.Read().LoadLock.Module.Devices.Single(device => device.Name == "LL.Elevator").State);
+            Assert.Contains("슬롯 3", session.Read().LoadLock.Module.Devices.Single(device => device.Name == "LL.Lift").State);
 
             // 슬롯 위치에서는 대기측 문을 열 수 없다(로드 위치 아님)
             DeviceActionSnapshot openDoor = ActionOf("LL", "LL.AtmGate", DeviceAction.Open);
             Assert.False(openDoor.Allowed);
-            Assert.Contains("LL.Elevator 로드 위치 아님", openDoor.BlockedReason);
+            Assert.Contains("LL.Lift 로드 위치 아님", openDoor.BlockedReason);
 
-            Assert.True(session.Execute(new DeviceCommand("LL.Elevator", DeviceAction.MoveToLoad)).Accepted);
-            RunUntil(() => session.Read().LoadLock.Elevator.AtLoadPosition, TimeSpan.FromSeconds(5));
+            Assert.True(session.Execute(new DeviceCommand("LL.Lift", DeviceAction.MoveToLoad)).Accepted);
+            RunUntil(() => session.Read().LoadLock.Lift.AtLoadPosition, TimeSpan.FromSeconds(5));
         }
 
         [Fact]

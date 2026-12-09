@@ -8,7 +8,7 @@
              Width="136">
     <!-- LL 안의 카세트: 슬롯을 옆에서 본 모습. DataContext: OverviewViewModel.
          채워진 칸 = 슬롯에 있음, 빈 테두리 = 장비 안에 나가 있음, 점선 = 웨이퍼가 없는 슬롯.
-         번호 왼쪽의 세모 = Z축이 지금 로봇 높이에 맞춰 놓은 슬롯(로봇이 드나드는 슬롯).
+         번호 왼쪽의 세모 = Lift(Z축)가 지금 로봇 높이에 맞춰 놓은 슬롯(로봇이 드나드는 슬롯).
          칸에 마우스를 올리면 그 웨이퍼의 레시피와 챔버가 나온다. 슬롯 수에 따라 높이가 정해진다 -->
     <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4">
         <StackPanel>
@@ -25,7 +25,7 @@
                         <StackPanel Orientation="Horizontal" Height="16" Background="Transparent" ToolTip="{Binding Detail}">
                             <!-- 로봇 높이에 맞춰진 슬롯 표시 -->
                             <Grid Width="8" Height="10" VerticalAlignment="Center">
-                                <Polygon Points="0,1 6,5 0,9" Fill="{StaticResource InkBrush}" ToolTip="로봇 높이 (Z축이 맞춰 놓은 슬롯)"
+                                <Polygon Points="0,1 6,5 0,9" Fill="{StaticResource InkBrush}" ToolTip="로봇 높이 (Lift가 맞춰 놓은 슬롯)"
                                          Visibility="{Binding IsAtRobotLevel, Converter={StaticResource BoolToVisibility}}" />
                             </Grid>
                             <TextBlock Text="{Binding Number}" Width="14" TextAlignment="Right" Margin="0,0,5,0"
@@ -54,7 +54,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" />
-            <TextBlock Style="{StaticResource TagLabel}" Foreground="{StaticResource InkBrush}" Text="{Binding CassetteSummary}" d:Text="완료 2 / 10 · 안에 7매"
+            <TextBlock Style="{StaticResource TagLabel}" Foreground="{StaticResource InkBrush}" Text="{Binding CassetteSummary}" d:Text="완료 2 / 10 · 적재 7매"
                        TextAlignment="Center" Margin="0,6,0,7" />
         </StackPanel>
     </Border>

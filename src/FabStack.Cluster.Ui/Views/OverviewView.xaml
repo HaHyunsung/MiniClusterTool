@@ -89,7 +89,7 @@
                         <StackPanel Orientation="Horizontal" Margin="8,1,0,1">
                             <TextBlock Style="{StaticResource LegendTitle}" Text="카세트" />
                             <Polygon Points="0,1 6,5 0,9" Fill="{StaticResource InkBrush}" VerticalAlignment="Center" />
-                            <TextBlock Style="{StaticResource LegendText}" Text="Z축이 로봇 높이에 맞춘 슬롯" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="Lift가 로봇 높이에 맞춘 슬롯" />
                         </StackPanel>
                     </WrapPanel>
                 </Border>
@@ -103,7 +103,7 @@
                         <controls:ChamberUnit Canvas.Left="510" Canvas.Top="387" DataContext="{Binding LoadLock}" />
                         <controls:GateValve Canvas.Left="550" Canvas.Top="583" ToolTip="{Binding LoadLock.AtmGate.Name}"
                                             State="{Binding LoadLock.AtmGate.State}" IsFaulted="{Binding LoadLock.AtmGate.IsFaulted}" />
-                        <TextBlock Canvas.Left="550" Canvas.Top="612" Width="120" TextAlignment="Center" Style="{StaticResource SmallLabel}" Text="대기측 문 (카세트 투입·배출)" />
+                        <TextBlock Canvas.Left="510" Canvas.Top="612" Width="200" TextAlignment="Center" Style="{StaticResource SmallLabel}" Text="대기측 문 (카세트 투입·배출)" />
 
                         <!-- LL 안의 카세트 (스테이지 중심 610,499). 로봇 핸드가 이 위로 들어오므로 로봇보다 먼저 그린다 -->
                         <controls:CassetteMark Canvas.Left="554" Canvas.Top="443" Text="{Binding CassetteCountText}"
@@ -156,7 +156,7 @@
                         <controls:ModuleTag Canvas.Left="158" Canvas.Top="12" DataContext="{Binding Chambers[0]}" ShowHeater="True" />
                         <controls:ModuleTag Canvas.Left="928" Canvas.Top="12" DataContext="{Binding Chambers[1]}" ShowHeater="True" />
                         <controls:ModuleTag Canvas.Left="336" Canvas.Top="326" DataContext="{Binding Transfer}" />
-                        <controls:ModuleTag Canvas.Left="366" Canvas.Top="474" DataContext="{Binding LoadLock}" ShowElevator="True" />
+                        <controls:ModuleTag Canvas.Left="366" Canvas.Top="474" DataContext="{Binding LoadLock}" ShowLift="True" />
 
                         <!-- LL 카세트의 슬롯별 내용: LL 표시창 왼쪽 -->
                         <controls:CassettePanel Canvas.Left="216" Canvas.Top="420" />

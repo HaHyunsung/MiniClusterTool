@@ -23,7 +23,7 @@ namespace FabStack.Core.Tests
         private readonly Dictionary<string, SimValve> gates = new();   // PM 이름 → 슬롯 게이트 (이상 상황 주입용)
         private readonly CapturingHistory history = new();
 
-        private SimServoAxis elevator = null!;
+        private SimServoAxis lift = null!;
         private LoadLock loadLock = null!;
         private TransferModule tm = null!;
         private ProcessChamber pm1 = null!;
@@ -77,10 +77,10 @@ namespace FabStack.Core.Tests
             TransitionTimeouts moduleTimeouts = new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(1));
 
             // 원점 0 = 로드 위치, 슬롯 n = 20 + (n-1) x 10 mm. 1000 mm/s라 슬롯 한 칸이 한 스캔
-            elevator = new SimServoAxis("LL.Elevator", initPosition: 0, speed: 1000, minPosition: 0, maxPosition: 300,
+            lift = new SimServoAxis("LL.Lift", initPosition: 0, speed: 1000, minPosition: 0, maxPosition: 300,
                                         DeviceTimeout, Scan, clock, scanCycle);
             loadLock = new LoadLock("LL", Valve("LL.AtmGate"), Valve("LL.VacGate"), Chamber("LL"),
-                                    elevator, ElevatorSetpoints.Default, slotCount, mode, moduleTimeouts, clock, scanCycle);
+                                    lift, LiftSetpoints.Default, slotCount, mode, moduleTimeouts, clock, scanCycle);
 
             SimRobot robot = new SimRobot("TM.Robot", RobotState.Unknown, hasWafer: false, Working, DeviceTimeout, clock, scanCycle);
             tm = new TransferModule("TM", robot, Chamber("TM"), mode, moduleTimeouts, clock, scanCycle);
@@ -314,7 +314,7 @@ namespace FabStack.Core.Tests
 
         // 로봇은 상하 축이 없다. 로봇이 LL에 들어가 있는 동안에는 항상 그 웨이퍼의 슬롯이 로봇 높이에 맞춰져 있고 Z축은 서 있어야 한다
         [Fact]
-        public void Transfers_LoadLockIndexesSlotBeforeRobotEnters_AndElevatorHoldsStillMeanwhile()
+        public void Transfers_LoadLockIndexesSlotBeforeRobotEnters_AndLiftHoldsStillMeanwhile()
         {
             Build(slotCount: 6);
             RobotStation ll = new RobotStation("LL");
@@ -327,13 +327,13 @@ namespace FabStack.Core.Tests
 
                 int? slot = loadLock.SlotAtTransferLevel;
                 if (slot is null) { violations.Add("슬롯 위치가 아닌데 로봇이 LL에 있음"); return; }
-                if (!elevator.StandStill) violations.Add("로봇이 LL에 있는데 Z축이 움직임");
-                if (elevator.MovePermissive.IsAllowed) violations.Add("로봇이 LL에 있는데 Z축 이동이 허용됨");
+                if (!lift.StandStill) violations.Add("로봇이 LL에 있는데 Z축이 움직임");
+                if (lift.MovePermissive.IsAllowed) violations.Add("로봇이 LL에 있는데 Z축 이동이 허용됨");
                 if (visited.Count == 0 || visited[^1] != slot.Value) visited.Add(slot.Value);
                 if (!tm.Robot.HasWafer) pickedFrom = slot;
             });
             StartTool();
-            Assert.Contains("LL.Elevator 슬롯 위치 아님", tm.Robot.AccessPermissive(ll).BlockedReasons);     // 로드 위치에서는 로봇이 못 들어온다
+            Assert.Contains("LL.Lift 슬롯 위치 아님", tm.Robot.AccessPermissive(ll).BlockedReasons);     // 로드 위치에서는 로봇이 못 들어온다
 
             StartLot(TestLots.Job(new[] { 2, 4, 5 }, TestLots.Process()));
             RunUntil(() => tool.CarriedWafer is not null, TimeSpan.FromSeconds(30));
@@ -352,23 +352,23 @@ namespace FabStack.Core.Tests
 
         // Z축 고장: LL이 서고 장비가 Abort한다. 조치 후 Home(원점 복귀) → Run으로 웨이퍼를 회수한다
         [Fact]
-        public void ElevatorNoResponse_ToolAborts_AfterClear_HomeAndRunRecoverWafers()
+        public void LiftNoResponse_ToolAborts_AfterClear_HomeAndRunRecoverWafers()
         {
             Build(slotCount: 5);
             StartTool();
             StartLot(TestLots.Job(3, TestLots.Process()));
             RunUntil(() => pm1.Wafer is not null, TimeSpan.FromSeconds(30));    // 1번이 PM1에 들어갔다. 다음은 2번 슬롯으로 Z 이동
 
-            elevator.RespondsToCommand = false;
+            lift.RespondsToCommand = false;
             RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(30));
-            Assert.Equal("LL.Elevator", tool.Fault!.Source);
+            Assert.Equal("LL.Lift", tool.Fault!.Source);
             Assert.True(tool.Recovering);
 
-            elevator.RespondsToCommand = true;
+            lift.RespondsToCommand = true;
             tool.ClearFault();
             Assert.True(tool.Home());
             RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
-            Assert.Equal(AxisState.Ready, elevator.State);
+            Assert.Equal(AxisState.Ready, lift.State);
             Assert.True(tool.Run());
             RunLotToEnd(TimeSpan.FromSeconds(60));
 

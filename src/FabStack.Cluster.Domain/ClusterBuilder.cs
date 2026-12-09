@@ -10,7 +10,7 @@ namespace FabStack.Cluster
         TransitionTimeouts ModuleTimeouts,
         TransitionTimeouts ToolTimeouts,
         int SlotCount,                          // 카세트 슬롯 수
-        ElevatorSetpoints? Elevator = null);    // LL Z축 위치. 주지 않으면 기본값
+        LiftSetpoints? Lift = null);    // LL Z축 위치. 주지 않으면 기본값
 
     // 장치 묶음으로 모듈과 장비를 조립한다.
     // 스캔은 등록 순서대로 돌기 때문에 장치 → 모듈 → 장비 순서로 만들어야 한다.
@@ -23,7 +23,7 @@ namespace FabStack.Cluster
         {
             LoadLock loadLock = new LoadLock("LL", devices.LoadLock.AtmGate, devices.LoadLock.VacGate,
                                              Chamber("LL", devices.LoadLock.Vacuum, settings),
-                                             devices.LoadLock.Elevator, settings.Elevator ?? ElevatorSetpoints.Default, settings.SlotCount,
+                                             devices.LoadLock.Lift, settings.Lift ?? LiftSetpoints.Default, settings.SlotCount,
                                              mode, settings.ModuleTimeouts, clock, scanCycle);
 
             TransferModule transferModule = new TransferModule("TM", devices.Transfer.Robot,

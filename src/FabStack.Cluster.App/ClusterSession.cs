@@ -63,7 +63,7 @@ namespace FabStack.Cluster.App
             stations.AddRange(tool.ProcessChambers.Select(pm => pm.Name));
 
             LoadLock ll = tool.LoadLock;
-            Register(ll.Name, Valve(ll.AtmGate), Valve(ll.VacGate), Elevator(ll));
+            Register(ll.Name, Valve(ll.AtmGate), Valve(ll.VacGate), Lift(ll));
             Register(ll.Name, Vacuum(ll.Chamber));
 
             TransferModule tm = tool.TransferModule;
@@ -228,8 +228,8 @@ namespace FabStack.Cluster.App
                                        string.Join(" | ", tool.RunBlockedReasons)),
                 Lot: lot,
                 LoadLock: new LoadLockSnapshot(Module(ll, ll.Chamber, null), Gate(ll.AtmGate), Gate(ll.VacGate),
-                                               new ElevatorSnapshot(ll.Elevator.State, ll.Elevator.Position, ll.SlotAtTransferLevel,
-                                                                    ll.AtLoadPosition, ll.Elevator.Fault is not null)),
+                                               new LiftSnapshot(ll.Lift.State, ll.Lift.Position, ll.SlotAtTransferLevel,
+                                                                    ll.AtLoadPosition, ll.Lift.Fault is not null)),
                 Transfer: new TransferSnapshot(Module(tm, tm.Chamber, carried), tm.Robot.State, tm.Robot.HasWafer,
                                                tm.Robot.Fault is not null, tm.Robot.Target?.Name),
                 Chambers: tool.ProcessChambers.Select(pm => new ProcessChamberSnapshot(
@@ -345,10 +345,10 @@ namespace FabStack.Cluster.App
                                    () => robot.Fault, list);
         }
 
-        // LL 카세트 엘리베이터(Z축). 위치를 숫자로 넣지 않고 정해진 자리(로드 위치, 슬롯 n)로만 보낸다
-        private DeviceEntry Elevator(LoadLock ll)
+        // LL 카세트 리프트(Z축). 위치를 숫자로 넣지 않고 정해진 자리(로드 위치, 슬롯 n)로만 보낸다
+        private DeviceEntry Lift(LoadLock ll)
         {
-            IServoAxis axis = ll.Elevator;
+            IServoAxis axis = ll.Lift;
             string? NotHomed() => axis.State is AxisState.Ready or AxisState.Moving ? null : "원점 복귀 전 (Home 먼저)";
 
             bool MoveToSlot(double? target)

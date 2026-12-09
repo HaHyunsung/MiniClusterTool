@@ -77,10 +77,10 @@ namespace FabStack.Cluster.App
         WaferState? WaferState,
         IReadOnlyList<DeviceSnapshot> Devices);
 
-    // LL 카세트 엘리베이터(Z축). Slot은 지금 로봇 높이에 맞춰진 슬롯 번호(정지해 있고 슬롯 위치일 때만)
-    public sealed record ElevatorSnapshot(AxisState State, double Position, int? Slot, bool AtLoadPosition, bool Faulted);
+    // LL 카세트 리프트(Z축). Slot은 지금 로봇 높이에 맞춰진 슬롯 번호(정지해 있고 슬롯 위치일 때만)
+    public sealed record LiftSnapshot(AxisState State, double Position, int? Slot, bool AtLoadPosition, bool Faulted);
 
-    public sealed record LoadLockSnapshot(ModuleSnapshot Module, GateSnapshot AtmGate, GateSnapshot VacGate, ElevatorSnapshot Elevator);
+    public sealed record LoadLockSnapshot(ModuleSnapshot Module, GateSnapshot AtmGate, GateSnapshot VacGate, LiftSnapshot Lift);
 
     // Module.WaferId는 로봇 암 위 웨이퍼 번호(이송 요청으로 집은 경우에만 안다)
     public sealed record TransferSnapshot(ModuleSnapshot Module, RobotState Robot, bool RobotHasWafer, bool RobotFaulted, string? RobotTarget);

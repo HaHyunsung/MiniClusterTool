@@ -117,7 +117,7 @@ namespace FabStack.Cluster
             // 모듈 간 인터락: TM과 이웃 챔버 사이 게이트마다 연결
             loadLockStation = new RobotStation(loadLock.Name);
             ClusterInterlocks.ConnectGate(transferModule, loadLockStation, loadLock.VacGate);
-            ClusterInterlocks.ConnectElevator(transferModule, loadLockStation, loadLock);
+            ClusterInterlocks.ConnectLift(transferModule, loadLockStation, loadLock);
             foreach (ProcessChamber pm in processChambers)
             {
                 RobotStation station = new RobotStation(pm.Name);

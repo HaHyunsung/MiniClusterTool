@@ -2,15 +2,15 @@
 
 namespace FabStack.Cluster
 {
-    // LL 카세트 엘리베이터(Z축) 위치 설정값. 단위는 mm, 원점은 0.
+    // LL 카세트 리프트(Z축) 위치 설정값. 단위는 mm, 원점은 0.
     // 슬롯 위치 = 그 슬롯이 로봇 핸드 높이에 오는 Z축 위치
-    public sealed record ElevatorSetpoints(
+    public sealed record LiftSetpoints(
         double LoadPosition,            // 카세트를 넣고 빼는 위치 (대기측 문 높이)
         double FirstSlotPosition,       // 1번 슬롯 위치
         double SlotPitch,               // 슬롯 간격
         double Tolerance)               // 이 안에 들어오면 그 위치에 있는 것으로 본다
     {
-        public static ElevatorSetpoints Default { get; } = new(LoadPosition: 0, FirstSlotPosition: 20, SlotPitch: 10, Tolerance: 0.05);
+        public static LiftSetpoints Default { get; } = new(LoadPosition: 0, FirstSlotPosition: 20, SlotPitch: 10, Tolerance: 0.05);
 
         public double SlotPosition(int slot) => FirstSlotPosition + (slot - 1) * SlotPitch;
 

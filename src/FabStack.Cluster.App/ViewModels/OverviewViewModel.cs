@@ -51,8 +51,8 @@ namespace FabStack.Cluster.App.ViewModels
         private HeaterState heater;
         private bool isProcessing;
         private int processCount;
-        private string elevatorText = "";
-        private string elevatorPlaceText = "";
+        private string liftText = "";
+        private string liftPlaceText = "";
         #endregion
 
         #region Properties
@@ -83,9 +83,9 @@ namespace FabStack.Cluster.App.ViewModels
         public GateViewModel AtmGate { get; } = new();
         public GateViewModel VacGate { get; } = new();
 
-        // LL: 카세트 엘리베이터(Z축)
-        public string ElevatorText { get => elevatorText; private set => SetProperty(ref elevatorText, value); }                   // 현재 위치 "40.0 mm"
-        public string ElevatorPlaceText { get => elevatorPlaceText; private set => SetProperty(ref elevatorPlaceText, value); }    // "슬롯 3", "로드 위치", "이동 중" 등
+        // LL: 카세트 리프트(Z축)
+        public string LiftText { get => liftText; private set => SetProperty(ref liftText, value); }                   // 현재 위치 "40.0 mm"
+        public string LiftPlaceText { get => liftPlaceText; private set => SetProperty(ref liftPlaceText, value); }    // "슬롯 3", "로드 위치", "이동 중" 등
 
         // PM
         public ObservableCollection<GateViewModel> GasValves { get; } = new();
@@ -104,9 +104,9 @@ namespace FabStack.Cluster.App.ViewModels
             AtmGate.Apply(snapshot.AtmGate);
             VacGate.Apply(snapshot.VacGate);
 
-            ElevatorSnapshot z = snapshot.Elevator;
-            ElevatorText = double.IsNaN(z.Position) ? "- mm" : $"{z.Position:F1} mm";
-            ElevatorPlaceText = z.Faulted ? "Fault"
+            LiftSnapshot z = snapshot.Lift;
+            LiftText = double.IsNaN(z.Position) ? "- mm" : $"{z.Position:F1} mm";
+            LiftPlaceText = z.Faulted ? "Fault"
                 : z.State switch
                 {
                     AxisState.Homing => "원점 복귀 중",
@@ -325,7 +325,7 @@ namespace FabStack.Cluster.App.ViewModels
             foreach (SlotViewModel slot in Slots)
             {
                 slot.Apply(slots[slot.Number - 1]);
-                slot.IsAtRobotLevel = snapshot.LoadLock.Elevator.Slot == slot.Number;
+                slot.IsAtRobotLevel = snapshot.LoadLock.Lift.Slot == slot.Number;
             }
 
             int wafers = slots.Count(slot => slot.HasWafer);
@@ -345,7 +345,7 @@ namespace FabStack.Cluster.App.ViewModels
             {
                 LotState.None => "-",
                 LotState.Loaded => "레시피 선택 후 시작",
-                _ => $"완료 {done} / {wafers} · 안에 {inCassette}매"
+                _ => $"완료 {done} / {wafers} · 적재 {inCassette}매"
             };
             CassetteCountText = lot.State is LotState.Running or LotState.Completed ? $"{inCassette}매" : "";
         }

@@ -10,7 +10,7 @@ internal class Program
 {
     public const int Port = 15000;
 
-    private const string HelpText = "[1] LL 벤트 밸브 무응답  [2] LL 압력 도달 실패  [3] 통신 단절 5초  [4] 로봇 암의 웨이퍼 제거  [5] LL Z축 무응답  [Q] 종료";
+    private const string HelpText = "[1] LL 벤트 밸브 무응답  [2] LL 압력 도달 실패  [3] 통신 단절 5초  [4] 로봇 암의 웨이퍼 제거  [5] LL Lift 무응답  [Q] 종료";
 
     static async Task Main(string[] args)
     {
@@ -86,8 +86,8 @@ internal class Program
                 Log.Warning("운전자 조치: 로봇 암의 웨이퍼를 손으로 꺼냄 (제어기에서 데이터 리셋을 한 뒤에 쓴다)");
                 break;
             case ConsoleKey.D5:
-                bool moves = scanCycle.Invoke(() => sim.Elevator.RespondsToCommand = !sim.Elevator.RespondsToCommand);
-                Log.Warning("이상 상황 주입: LL Z축 {State:l}", moves ? "정상" : "무응답");
+                bool moves = scanCycle.Invoke(() => sim.Lift.RespondsToCommand = !sim.Lift.RespondsToCommand);
+                Log.Warning("이상 상황 주입: LL Lift {State:l}", moves ? "정상" : "무응답");
                 break;
             default:
                 Log.Information("{Help:l}", HelpText);

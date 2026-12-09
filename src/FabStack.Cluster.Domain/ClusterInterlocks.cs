@@ -16,13 +16,13 @@ namespace FabStack.Cluster
             tm.Chamber.VentValve.OpenPermissive.AddCondition(() => gate.State == ValveState.Closed, $"{gate.Name} 열림");
         }
 
-        // TM 로봇과 LL 카세트 엘리베이터(Z축)를 연결한다. 로봇 핸드가 카세트 안에 있는 동안 카세트가 움직이면 웨이퍼가 깨진다.
+        // TM 로봇과 LL 카세트 리프트(Z축)를 연결한다. 로봇 핸드가 카세트 안에 있는 동안 카세트가 움직이면 웨이퍼가 깨진다.
         // - 로봇이 LL에 들어가 있으면 Z축은 움직이지 않는다.
         // - Z축이 어느 슬롯 위치에 정지해 있지 않으면 로봇은 LL에 들어가지 않는다.
-        public static void ConnectElevator(TransferModule tm, RobotStation station, LoadLock loadLock)
+        public static void ConnectLift(TransferModule tm, RobotStation station, LoadLock loadLock)
         {
-            loadLock.Elevator.MovePermissive.AddCondition(() => tm.Robot.Target != station, $"{tm.Robot.Name} 진입 중");
-            tm.Robot.AccessPermissive(station).AddCondition(() => loadLock.SlotAtTransferLevel is not null, $"{loadLock.Elevator.Name} 슬롯 위치 아님");
+            loadLock.Lift.MovePermissive.AddCondition(() => tm.Robot.Target != station, $"{tm.Robot.Name} 진입 중");
+            tm.Robot.AccessPermissive(station).AddCondition(() => loadLock.SlotAtTransferLevel is not null, $"{loadLock.Lift.Name} 슬롯 위치 아님");
         }
     }
 }

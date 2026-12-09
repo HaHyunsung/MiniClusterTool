@@ -12,10 +12,10 @@ namespace FabStack.Cluster.Ui.Controls
 
         public bool ShowHeater { get => (bool)GetValue(ShowHeaterProperty); set => SetValue(ShowHeaterProperty, value); }     // 온도·히터 줄을 보인다 (PM)
 
-        public static readonly DependencyProperty ShowElevatorProperty = DependencyProperty.Register(
-            nameof(ShowElevator), typeof(bool), typeof(ModuleTag), new PropertyMetadata(false));
+        public static readonly DependencyProperty ShowLiftProperty = DependencyProperty.Register(
+            nameof(ShowLift), typeof(bool), typeof(ModuleTag), new PropertyMetadata(false));
 
-        public bool ShowElevator { get => (bool)GetValue(ShowElevatorProperty); set => SetValue(ShowElevatorProperty, value); }   // Z축 줄을 보인다 (LL)
+        public bool ShowLift { get => (bool)GetValue(ShowLiftProperty); set => SetValue(ShowLiftProperty, value); }   // Z축 줄을 보인다 (LL)
         #endregion
 
         #region Constructor

@@ -36,7 +36,7 @@ namespace FabStack.Cluster.Simulation
         private const double AtmPressure = 760;
         private const double BasePressure = 0.001;
         private const double RoomTemperature = 25;
-        private const double ElevatorTravel = 200;      // LL Z축 이동 범위 (mm). 원점은 맨 아래 0
+        private const double LiftTravel = 200;      // LL Z축 이동 범위 (mm). 원점은 맨 아래 0
 
         private readonly SimTimings timings;
         private readonly IClock clock;
@@ -57,8 +57,8 @@ namespace FabStack.Cluster.Simulation
         public IReadOnlyDictionary<string, SimAnalogSensor> Sensors => sensors;         // 키: 장치 이름 (예: "LL.Pressure")
         public IReadOnlyDictionary<string, SimVacuumModel> VacuumModels => vacuumModels;// 키: 챔버 이름 (예: "LL")
         public IReadOnlyDictionary<string, SimHeater> Heaters => heaters;               // 키: 챔버 이름 (예: "PM1")
-        public IReadOnlyDictionary<string, SimServoAxis> Axes => axes;                  // 키: 장치 이름 (예: "LL.Elevator")
-        public SimServoAxis Elevator { get; }                                           // LL 카세트 엘리베이터(Z축)
+        public IReadOnlyDictionary<string, SimServoAxis> Axes => axes;                  // 키: 장치 이름 (예: "LL.Lift")
+        public SimServoAxis Lift { get; }                                           // LL 카세트 리프트(Z축)
         #endregion
 
         #region Constructor
@@ -68,10 +68,10 @@ namespace FabStack.Cluster.Simulation
             this.clock = clock;
             this.scanCycle = scanCycle;
 
-            Elevator = new SimServoAxis("LL.Elevator", initPosition: 0, timings.AxisSpeed, minPosition: 0, maxPosition: ElevatorTravel,
+            Lift = new SimServoAxis("LL.Lift", initPosition: 0, timings.AxisSpeed, minPosition: 0, maxPosition: LiftTravel,
                                         timings.DeviceTimeout, timings.ScanPeriod, clock, scanCycle);
-            axes.Add(Elevator.Name, Elevator);
-            LoadLockDevices loadLock = new LoadLockDevices(Valve("LL.AtmGate"), Valve("LL.VacGate"), Vacuum("LL"), Elevator);
+            axes.Add(Lift.Name, Lift);
+            LoadLockDevices loadLock = new LoadLockDevices(Valve("LL.AtmGate"), Valve("LL.VacGate"), Vacuum("LL"), Lift);
 
             Robot = new SimRobot("TM.Robot", RobotState.Unknown, hasWafer: false,
                                  timings.RobotTime, timings.DeviceTimeout, clock, scanCycle);
