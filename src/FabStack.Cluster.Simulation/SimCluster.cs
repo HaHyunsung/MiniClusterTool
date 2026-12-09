@@ -16,7 +16,7 @@ namespace FabStack.Cluster.Simulation
         double HeaterRampRate)          // 초당 승온량
     {
         // 사람이 눈으로 따라갈 수 있는 속도 (실시간 데모용).
-        // 펌핑·벤트 한 번이 약 4초(760 Torr / 200), 히터 승온이 약 3.5초(175도 / 50)
+        // 펌핑은 약 5.5초(760 Torr / 200 + 1 Torr 아래 1.5초), 벤트는 약 4초, 히터 승온이 약 3.5초(175도 / 50)
         public static SimTimings Demo { get; } = new(
             ScanPeriod: TimeSpan.FromMilliseconds(10),
             ValveTime: TimeSpan.FromMilliseconds(600),
@@ -32,7 +32,7 @@ namespace FabStack.Cluster.Simulation
     {
         #region Fields
         private const double AtmPressure = 760;
-        private const double BasePressure = 0.01;
+        private const double BasePressure = 0.001;
         private const double RoomTemperature = 25;
 
         private readonly SimTimings timings;
