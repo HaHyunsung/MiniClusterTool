@@ -331,8 +331,10 @@ namespace FabStack.Core.Tests
             Assert.Equal(("Mixed", 3, 2, 2), (lot.RecipeName, lot.RecipeVersion, lot.WaferCount, lot.ProcessedCount));
         }
 
+        // 모듈 Fault: 고장 난 모듈만 먼저 서고, 공정 중이던 PM은 공정을 마친 뒤 장비 전체가 선다.
+        // 조치 후 다시 Run하면 장비 안의 웨이퍼를 카세트로 회수하고 랏을 끝낸다(남은 웨이퍼는 공정하지 않는다)
         [Fact]
-        public void ValveNoResponse_FaultedModuleAborts_OtherChamberFinishesProcess_ThenToolAborts_AndLotResumes()
+        public void ValveNoResponse_FaultedModuleAborts_OtherChamberFinishesProcess_ThenToolAborts_AndRunRecoversWafers()
         {
             Build(slotCount: 5);
             StartTool();
@@ -358,24 +360,37 @@ namespace FabStack.Core.Tests
             Assert.Equal(OperationState.Aborted, pm1.State);
             Assert.Equal(OperationState.Aborted, pm2.State);
             Assert.Equal(4, Cassette.Slots.Count(w => w is not null));  // 나머지 4매는 카세트에 그대로
-            Assert.Equal(LotState.Running, tool.LotState);              // 랏은 진행 상태로 남는다
+            Assert.Equal(LotState.Running, tool.LotState);              // 랏은 아직 끝나지 않았다
+            Assert.True(tool.Recovering);                               // 다음 Run은 회수다
             Assert.False(tool.Home());                                  // Fault 해제 전에는 Home 거부
 
-            // 조치 후 다시 기동하면 하던 랏을 이어서 끝낸다
+            // 조치 후 다시 기동하면 PM1의 웨이퍼를 회수하고 랏을 끝낸다
             gates["PM2"].RespondsToCommand = true;
             tool.ClearFault();
             Assert.True(tool.Home());
             RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
             Assert.True(tool.Run());
-            RunLotToEnd(TimeSpan.FromSeconds(300));
+            RunLotToEnd(TimeSpan.FromSeconds(60));
 
-            Assert.All(Cassette.Wafers, w => Assert.Equal(WaferState.Processed, w.State));
-            Assert.Equal(LotResult.Completed, Assert.Single(history.Lots).Result);
+            Assert.True(Cassette.IsFull);
+            Assert.Null(pm1.Wafer);
+            Assert.Equal(1, pm1.ProcessCount + pm2.ProcessCount);       // 남은 웨이퍼는 공정하지 않았다
+            Assert.Equal(4, Cassette.Wafers.Count(w => w.State == WaferState.Unprocessed));
+            LotRecord lot = Assert.Single(history.Lots);
+            Assert.Equal((LotResult.Aborted, 5, 1), (lot.Result, lot.WaferCount, lot.ProcessedCount));
+            Assert.False(tool.Recovering);
+            Assert.True(loadLock.Chamber.IsAtAtmosphere);               // 벤트하고 문을 열어 배출을 기다린다
+
+            // 배출하면 다음 랏을 받을 수 있다
+            Assert.True(tool.UnloadLot());
+            StartLot(TestLots.Job(1, TestLots.Process()), lotId: "LOT-2");
+            RunLotToEnd(TimeSpan.FromSeconds(60));
+            Assert.Equal(LotResult.Completed, history.Lots[1].Result);
         }
 
-        // 공정 중에 Abort하면 그 웨이퍼는 중단으로 남는다. 다시 기동하면 되돌리고 나머지를 처리한 뒤 랏을 중단 결과로 끝낸다
+        // 공정 중에 Abort하면 그 웨이퍼는 중단으로 남는다. 다시 기동하면 웨이퍼를 전부 회수하고 랏을 중단 결과로 끝낸다
         [Fact]
-        public void AbortDuringProcess_WaferAborted_LotResumesAndEndsAsAborted()
+        public void AbortDuringProcess_WaferAborted_RunRecoversWafers_LotEndsAsAborted()
         {
             Build(slotCount: 5);
             StartTool();
@@ -383,23 +398,119 @@ namespace FabStack.Core.Tests
 
             RunUntil(() => pm1.ProcessRequested && pm1.Heater.State == HeaterState.AtTarget, TimeSpan.FromSeconds(30));
             Assert.True(tool.Abort());
-            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(10));
+            RunUntil(() => tool.State == OperationState.Aborted && tm.Robot.State != RobotState.Moving, TimeSpan.FromSeconds(10));
 
             Wafer aborted = pm1.Wafer!;
             Assert.Equal(WaferState.Aborted, aborted.State);
             Assert.Equal(WaferResult.Aborted, history.Wafers.Single(r => r.WaferId == aborted.Id).Result);
+            Assert.False(tool.UnloadPermissive.IsAllowed);              // 웨이퍼가 장비 안에 있어 꺼낼 수 없다
 
             Assert.True(tool.Home());
             RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
             Assert.True(tool.Run());
-            RunLotToEnd(TimeSpan.FromSeconds(300));
+            RunLotToEnd(TimeSpan.FromSeconds(60));
 
             Assert.True(Cassette.IsFull);
+            Assert.False(tm.Robot.HasWafer);
             Assert.Equal(WaferState.Aborted, aborted.State);            // 다시 공정하지 않는다
-            Assert.Equal(2, Cassette.Wafers.Count(w => w.State == WaferState.Processed));
+            Assert.Equal(0, pm1.ProcessCount + pm2.ProcessCount);       // 남은 웨이퍼도 공정하지 않는다
             LotRecord lot = Assert.Single(history.Lots);
-            Assert.Equal(LotResult.Aborted, lot.Result);
-            Assert.Equal((3, 2), (lot.WaferCount, lot.ProcessedCount));
+            Assert.Equal((LotResult.Aborted, 3, 0), (lot.Result, lot.WaferCount, lot.ProcessedCount));
+        }
+
+        // 로봇이 웨이퍼를 든 채 멈춘 경우: 장비가 그 웨이퍼를 알고 있으므로 다시 Run하면 원래 슬롯에 내려놓는다
+        [Fact]
+        public void AbortWhileRobotCarriesWafer_RunPutsItBackInItsSlot()
+        {
+            Build(slotCount: 5);
+            StartTool();
+            StartLot(TestLots.Job(new[] { 2, 4 }, TestLots.Process()));
+
+            RunUntil(() => tm.Robot.HasWafer, TimeSpan.FromSeconds(30));
+            Wafer carried = tool.CarriedWafer!;
+            Assert.Equal(2, carried.Id);
+            Assert.Null(Cassette.Slots[1]);                             // 집는 순간 슬롯에서 빠진다
+            Assert.True(tool.Abort());
+            RunUntil(() => tool.State == OperationState.Aborted && tm.Robot.State != RobotState.Moving, TimeSpan.FromSeconds(10));
+
+            // 내려놓기까지 갔으면(PM 안) PM에서, 아니면 로봇 위에서 회수된다. 어느 쪽이든 장부에 남아 있다
+            Assert.True(tool.CarriedWafer == carried || pm1.Wafer == carried || pm2.Wafer == carried);
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
+            Assert.Empty(tool.RunBlockedReasons);
+            Assert.True(tool.Run());
+            RunLotToEnd(TimeSpan.FromSeconds(60));
+
+            Assert.False(tm.Robot.HasWafer);
+            Assert.Null(tool.CarriedWafer);
+            Assert.Same(carried, Cassette.Slots[1]);
+            Assert.True(Cassette.IsFull);
+            Assert.Equal(WaferState.Unprocessed, carried.State);
+            Assert.Equal(LotResult.Aborted, Assert.Single(history.Lots).Result);
+        }
+
+        // 로봇이 집으러 들어간 도중에 멈춘 경우: 집었는지는 다시 Run할 때 로봇의 HasWafer로 가린다
+        [Fact]
+        public void AbortDuringPick_RobotFinishesPick_RunResolvesAndRecovers()
+        {
+            Build(slotCount: 5);
+            StartTool();
+            StartLot(TestLots.Job(1, TestLots.Process()));
+
+            RunUntil(() => tm.Robot.State == RobotState.Moving, TimeSpan.FromSeconds(30));
+            Assert.False(tm.Robot.HasWafer);
+            Assert.True(tool.Abort());
+            RunUntil(() => tool.State == OperationState.Aborted && tm.Robot.State == RobotState.Ready, TimeSpan.FromSeconds(10));
+
+            Assert.True(tm.Robot.HasWafer);                             // 로봇은 하던 Pick을 끝냈다
+            Assert.NotNull(Cassette.Slots[0]);                          // 장부는 아직 슬롯에 있다고 적혀 있다
+            Assert.False(tool.UnloadPermissive.IsAllowed);              // 확인되지 않은 이송이 있어 꺼낼 수 없다
+
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
+            Assert.True(tool.Run());
+            RunLotToEnd(TimeSpan.FromSeconds(60));
+
+            Assert.False(tm.Robot.HasWafer);
+            Assert.True(Cassette.IsFull);
+            Assert.Equal(WaferState.Unprocessed, Cassette.Wafers[0].State);
+        }
+
+        // 데이터 리셋: 장비가 선 상태(Aborted)에서만. 랏·웨이퍼 장부를 비우고 진행 중이던 랏은 중단으로 기록한다
+        [Fact]
+        public void ResetLotData_OnlyWhenAborted_ClearsLotAndWafers()
+        {
+            Build(slotCount: 5);
+            StartTool();
+            StartLot(TestLots.Job(3, TestLots.Process(holdSeconds: 3)));
+
+            RunUntil(() => pm1.ProcessRequested, TimeSpan.FromSeconds(30));
+            Assert.False(tool.ResetLotData());                          // 운전 중에는 안 된다
+            Assert.Contains("장비가 Aborted 상태가 아님 (Abort 먼저)", tool.ResetPermissive.BlockedReasons);
+
+            Assert.True(tool.Abort());
+            RunUntil(() => tool.State == OperationState.Aborted && tm.Robot.State != RobotState.Moving, TimeSpan.FromSeconds(10));
+            Assert.True(tool.ResetLotData());
+
+            Assert.Equal(LotState.None, tool.LotState);
+            Assert.Null(tool.Cassette);
+            Assert.Null(pm1.Wafer);
+            Assert.Null(pm2.Wafer);
+            Assert.Null(tool.CarriedWafer);
+            Assert.False(tool.Recovering);
+            Assert.Equal(LotResult.Aborted, Assert.Single(history.Lots).Result);
+            Assert.False(tool.ResetLotData());                          // 지울 것이 없다
+            Assert.Contains("지울 랏·웨이퍼 데이터 없음", tool.ResetPermissive.BlockedReasons);
+
+            // 로봇이 웨이퍼를 들고 있지 않으면 바로 새 랏을 돌릴 수 있다
+            if (tm.Robot.HasWafer) ((SimRobot)tm.Robot).RemoveWafer();  // 운전자가 손으로 꺼냈다
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
+            Assert.True(tool.Run());
+            RunUntil(() => tool.LoadPermissive.IsAllowed, TimeSpan.FromSeconds(30));
+            StartLot(TestLots.Job(1, TestLots.Process()), lotId: "LOT-2");
+            RunLotToEnd(TimeSpan.FromSeconds(60));
+            Assert.Equal(LotResult.Completed, history.Lots[1].Result);
         }
 
         [Fact]

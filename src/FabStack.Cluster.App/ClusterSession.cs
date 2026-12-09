@@ -18,6 +18,7 @@ namespace FabStack.Cluster.App
         CommandResult LoadLot();                            // 랏 투입 (카세트를 LL에 넣었다)
         CommandResult StartLot(string lotRecipe);           // 고른 Lot 레시피로 랏 시작. 검증에 걸리면 거부와 이유
         CommandResult UnloadLot();                          // 랏 배출 (카세트를 꺼냈다)
+        CommandResult ResetLotData();                       // 데이터 리셋 (웨이퍼·카세트를 손으로 다 꺼냈다고 보고 장부를 비운다)
     }
 
     // 실제 창구. 읽기와 명령을 전부 스캔 사이에 끼워 실행한다(IScanInvoker)
@@ -164,6 +165,16 @@ namespace FabStack.Cluster.App
             return tool.UnloadLot() ? new CommandResult(true, $"랏 배출: {lotId}") : new CommandResult(false, "랏 배출 거부");
         });
 
+        public CommandResult ResetLotData() => invoker.Invoke(() =>
+        {
+            IReadOnlyList<string> blocked = tool.ResetPermissive.BlockedReasons;
+            if (blocked.Count > 0) return Rejected("데이터 리셋", blocked);
+
+            return tool.ResetLotData()
+                ? new CommandResult(true, "데이터 리셋: 랏·웨이퍼 데이터를 비웠습니다")
+                : new CommandResult(false, "데이터 리셋 거부");
+        });
+
         private static CommandResult Rejected(string name, IReadOnlyList<string> reasons) =>
             new CommandResult(false, $"{name} 거부: {string.Join(" | ", reasons)}");
 
@@ -180,13 +191,8 @@ namespace FabStack.Cluster.App
             TransferModule tm = tool.TransferModule;
             Cassette? cassette = tool.Cassette;
 
-            // 이송 중 로봇이 든 웨이퍼: 장부(슬롯, PM의 Wafer)는 이송이 끝나야 옮겨 적히므로 그 사이에는 로봇 위에 그린다
-            bool carrying = tm.Robot.HasWafer && tm.Source is not null;
-            bool fromLoadLock = carrying && tm.Source!.Name == ll.Name;
-            Wafer? carried = !carrying ? null
-                : fromLoadLock ? SlotWafer(cassette, tm.SourceSlot)
-                : tool.ProcessChambers.FirstOrDefault(pm => pm.Name == tm.Source!.Name)?.Wafer;
-            Wafer? Shown(string module, Wafer? wafer) => carrying && tm.Source!.Name == module ? null : wafer;
+            // 로봇이 든 웨이퍼. 장비가 집는 순간 출발지(슬롯, PM)에서 빼 두므로 그대로 그리면 된다
+            Wafer? carried = tool.CarriedWafer;
 
             // 슬롯: 랏에 속한 웨이퍼는 꺼내 가도 번호로 찾을 수 있다
             Dictionary<int, Wafer> owned = cassette?.Wafers.ToDictionary(wafer => wafer.Id) ?? new Dictionary<int, Wafer>();
@@ -199,7 +205,7 @@ namespace FabStack.Cluster.App
                     continue;
                 }
 
-                bool present = SlotWafer(cassette, number) is not null && !(fromLoadLock && tm.SourceSlot == number);
+                bool present = SlotWafer(cassette, number) is not null;
                 slots.Add(new SlotSnapshot(number, HasWafer: true, present, wafer.State,
                                            $"{wafer.Recipe.Name} v{wafer.Recipe.Version}", wafer.Chamber ?? "자동"));
             }
@@ -208,7 +214,8 @@ namespace FabStack.Cluster.App
                 tool.LotState, cassette?.Id ?? "", tool.Job?.Recipe.Name ?? "", tool.Job?.Recipe.Version ?? 0, slots,
                 tool.LoadPermissive.IsAllowed, tool.LoadPermissive.BlockedReasonsText,
                 tool.StartPermissive.IsAllowed, tool.StartPermissive.BlockedReasonsText,
-                tool.UnloadPermissive.IsAllowed, tool.UnloadPermissive.BlockedReasonsText);
+                tool.UnloadPermissive.IsAllowed, tool.UnloadPermissive.BlockedReasonsText,
+                tool.Recovering, tool.ResetPermissive.IsAllowed, tool.ResetPermissive.BlockedReasonsText);
 
             return new ClusterSnapshot(
                 Connected: connected(),
@@ -220,7 +227,7 @@ namespace FabStack.Cluster.App
                 Transfer: new TransferSnapshot(Module(tm, tm.Chamber, carried), tm.Robot.State, tm.Robot.HasWafer,
                                                tm.Robot.Fault is not null, tm.Robot.Target?.Name),
                 Chambers: tool.ProcessChambers.Select(pm => new ProcessChamberSnapshot(
-                    Module(pm, pm.Chamber, Shown(pm.Name, pm.Wafer)), Gate(pm.Gate), pm.GasValves.Select(Gate).ToList(),
+                    Module(pm, pm.Chamber, pm.Wafer), Gate(pm.Gate), pm.GasValves.Select(Gate).ToList(),
                     pm.Heater.Temperature, pm.Heater.Target, pm.Heater.State, pm.ProcessRequested, pm.ProcessCount)).ToList(),
                 Alarms: alarms.Active.OrderByDescending(alarm => alarm.Severity).ThenBy(alarm => alarm.RaisedAt).ToList());
         }

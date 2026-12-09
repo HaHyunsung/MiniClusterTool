@@ -79,6 +79,9 @@ namespace FabStack.Cluster.Simulation
             return true;
         }
 
+        // 운전자가 암 위의 웨이퍼를 손으로 꺼낸 상황 (시뮬레이터에서 주입)
+        public void RemoveWafer() => HasWafer = false;
+
         public bool Pick(RobotStation station, int slot = 1) => StartMotion(Motion.Pick, station, slot);
 
         public bool Place(RobotStation station, int slot = 1) => StartMotion(Motion.Place, station, slot);

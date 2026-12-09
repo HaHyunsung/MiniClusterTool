@@ -315,7 +315,7 @@ namespace FabStack.Cluster.App.ViewModels
             LotStateText = lot.State switch
             {
                 LotState.Loaded => "시작 대기",
-                LotState.Running => "진행 중",
+                LotState.Running => lot.Recovering ? "회수 중" : "진행 중",
                 LotState.Completed => "배출 대기",
                 _ => "투입 대기"
             };

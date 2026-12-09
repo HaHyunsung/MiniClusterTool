@@ -19,12 +19,39 @@ namespace FabStack.Cluster
     // - 이송은 로봇이 하나라 한 번에 하나씩, 공정은 PM마다 병렬로 돈다.
     // - 모듈 Fault: 고장 난 모듈은 스스로 Abort한다. 장비는 새 이송을 멈추고,
     //   공정 중인 PM이 공정을 마치면 전체를 Abort한다. 공정 중인 PM이 없으면(Homing 중 등) 바로 Abort한다.
-    // - Stop(사이클 스톱)이나 Abort 뒤에 다시 Run하면 하던 랏을 이어서 한다. 공정 중에 멈춘 웨이퍼는 중단으로 남기고 되돌린다.
+    // - Stop(사이클 스톱) 뒤에 다시 Run하면 하던 랏을 이어서 한다.
+    // - Abort(운전자 Abort, Fault)로 멈춘 랏은 이어서 하지 않는다. 다시 Run하면 장비 안의 웨이퍼를 전부 카세트로 회수하고
+    //   랏을 끝내 배출 대기로 간다(자동 회수). 공정 중에 멈춘 웨이퍼는 중단으로 남는다.
+    // - 그래도 풀리지 않으면 데이터 리셋: 운전자가 웨이퍼와 카세트를 손으로 꺼냈다고 보고 장부를 비운다(Aborted 상태에서만).
     public sealed class ClusterTool : ModuleBase
     {
         #region Fields
-        // 진행 중인 이송 한 건. 장부(웨이퍼가 어느 자리에 있는가)는 TM이 이송을 마친 그 스캔에 옮겨 적는다
-        private sealed record Move(Wafer Wafer, ProcessChamber Chamber, bool ToChamber, int Baseline);
+        // 진행 중인 이송 한 건과 그 진행 단계. 장부(웨이퍼가 어느 자리에 있는가)는 단계가 바뀌는 그 스캔에 옮겨 적는다:
+        // 로봇이 집으면 출발지에서 빼서 "로봇 위"로, 내려놓으면 도착지로
+        private enum MoveStage
+        {
+            Requested,      // 요청만 했다. 웨이퍼는 출발지에 있다
+            PickCommanded,  // 로봇이 집으러 움직였다. 여기서 끊기면 집었는지는 로봇의 HasWafer로 확인한다
+            OnArm           // 로봇이 들고 있다
+        }
+
+        private sealed class Move
+        {
+            public Move(Wafer wafer, ProcessChamber chamber, bool toChamber, int baseline, MoveStage stage = MoveStage.Requested)
+            {
+                Wafer = wafer;
+                Chamber = chamber;
+                ToChamber = toChamber;
+                Baseline = baseline;
+                Stage = stage;
+            }
+
+            public Wafer Wafer { get; }
+            public ProcessChamber Chamber { get; }      // 상대 PM (출발지 또는 도착지)
+            public bool ToChamber { get; }              // true: 카세트 → PM, false: PM(또는 로봇) → 카세트
+            public int Baseline { get; }                // 요청 시점의 TransferCount
+            public MoveStage Stage { get; set; }
+        }
 
         private readonly LoadLock loadLock;
         private readonly TransferModule transferModule;
@@ -38,6 +65,7 @@ namespace FabStack.Cluster
         private readonly IClock clock;                  // 처리 이력 시각용 (상태머신의 이력 시각과 같은 예외)
         private Move? move;
         private DateTimeOffset lotStartedAt;
+        private bool recovering;                        // Abort로 멈춘 랏: 다음 Run에서 웨이퍼를 회수하고 랏을 끝낸다
         #endregion
 
         #region Properties
@@ -49,11 +77,14 @@ namespace FabStack.Cluster
         public LotState LotState { get; private set; }
         public Cassette? Cassette => loadLock.Cassette;             // LL 안의 카세트. 없으면 null
         public LotJob? Job { get; private set; }                    // 시작한 랏의 레시피 묶음. 배출하면 null
+        public bool Recovering => recovering && LotState == LotState.Running;   // 중단된 랏. 다시 Run하면 웨이퍼를 회수하고 끝낸다
+        public Wafer? CarriedWafer => move is { Stage: MoveStage.OnArm } ? move.Wafer : null;   // 로봇이 들고 있는 웨이퍼
 
         // 랏 조작 조건. 막힌 이유를 화면이 그대로 보여 준다
         public Permissive LoadPermissive { get; } = new();
         public Permissive StartPermissive { get; } = new();
         public Permissive UnloadPermissive { get; } = new();
+        public Permissive ResetPermissive { get; } = new();         // 데이터 리셋
         public IReadOnlyList<string> RunBlockedReasons => StateMachine.RunPermissive.BlockedReasons;     // Run이 막힌 이유 (화면 표시용)
 
         private bool Halted => Fault is not null;
@@ -108,8 +139,14 @@ namespace FabStack.Cluster
             UnloadPermissive.AddCondition(() => DoorOpen, $"{loadLock.Name} 대기측 문 닫힘");
             UnloadPermissive.AddCondition(() => !InFlight && (Cassette?.IsFull ?? true), "웨이퍼가 장비 안에 있음");
 
-            // 로봇이 웨이퍼를 든 채 멈췄으면 그 웨이퍼가 장부와 어긋나 있다. Manual로 내려놓은 뒤에 운전한다
-            StateMachine.RunPermissive.AddCondition(() => !transferModule.Robot.HasWafer, $"{transferModule.Robot.Name} 암에 웨이퍼 있음");
+            // 데이터 리셋은 장비가 완전히 선 상태에서만. 운전 중에 장부를 지우면 실제 웨이퍼와 어긋난다
+            ResetPermissive.AddCondition(() => State is OperationState.Aborted, "장비가 Aborted 상태가 아님 (Abort 먼저)");
+            ResetPermissive.AddCondition(() => LotState != LotState.None || InFlight, "지울 랏·웨이퍼 데이터 없음");
+
+            // 이송 중에 멈춰 로봇이 든 웨이퍼는 장비가 알고 있으므로 Run에서 회수한다.
+            // 장부에 없는 웨이퍼(Manual로 집은 것 등)를 들고 있으면 어디 것인지 몰라 운전하지 않는다
+            StateMachine.RunPermissive.AddCondition(() => !transferModule.Robot.HasWafer || move is not null,
+                                                    $"{transferModule.Robot.Name} 암에 장부에 없는 웨이퍼 있음 (Manual로 내려놓기)");
 
             // 진행 중인 랏이 있으면 Running, 없으면 Idle
             StateMachine.RunningCondition.AddCondition(() => LotState == LotState.Running, "진행 중인 랏 없음");
@@ -161,6 +198,26 @@ namespace FabStack.Cluster
             loadLock.Cassette = null;
             Job = null;
             LotState = LotState.None;
+            recovering = false;
+            return true;
+        }
+
+        // 데이터 리셋(마지막 수단): 운전자가 장비 안의 웨이퍼와 카세트를 손으로 전부 꺼냈다고 보고 장부를 비운다.
+        // 진행 중이던 랏은 중단으로 기록한다. 실제 웨이퍼는 움직이지 않으므로 로봇이 든 웨이퍼가 남아 있으면 Run이 막힌다
+        public bool ResetLotData()
+        {
+            if (!ResetPermissive.IsAllowed) return false;
+
+            if (LotState == LotState.Running) RecordLot(LotResult.Aborted);
+            loadLock.Cassette = null;
+            foreach (ProcessChamber pm in processChambers)
+                pm.Wafer = null;
+            move = null;
+            processBaselines.Clear();
+            processStarts.Clear();
+            Job = null;
+            LotState = LotState.None;
+            recovering = false;
             return true;
         }
 
@@ -169,6 +226,7 @@ namespace FabStack.Cluster
             Cassette cassette = Cassette!;
             RecordLot(cassette.Wafers.All(wafer => wafer.State == WaferState.Processed) ? LotResult.Completed : LotResult.Aborted);
             LotState = LotState.Completed;
+            recovering = false;
             return true;
         }
 
@@ -198,25 +256,72 @@ namespace FabStack.Cluster
             Abort();
         }
 
-        // 이송이 끝난 그 스캔에 장부를 옮겨 적는다. 시퀀스가 아니라 스캔에서 하는 이유:
+        // 이송이 진행되는 대로 장부를 옮겨 적는다. 시퀀스가 아니라 스캔에서 하는 이유:
         // 장비가 Fault로 시퀀스를 멈춘 뒤에도 TM은 하던 이송을 끝까지 하므로, 그 결과를 놓치지 않기 위해서다
         private void TrackMove()
         {
             if (move is null) return;
 
+            // 끝까지 마쳤다
             if (transferModule.TransferCount > move.Baseline)
             {
-                if (move.ToChamber)
-                    move.Chamber.Wafer = Cassette?.Take(move.Wafer.Id) ?? move.Wafer;
-                else
+                if (move.Stage != MoveStage.OnArm) TakeFromSource(move);
+                PutAtDestination(move);
+                move = null;
+                return;
+            }
+
+            // 진행 중: 로봇이 움직이기 시작했는지, 집었는지 본다
+            if (transferModule.TransferRequested)
+            {
+                IRobot robot = transferModule.Robot;
+                if (move.Stage == MoveStage.Requested && robot.State == RobotState.Moving) move.Stage = MoveStage.PickCommanded;
+                if (move.Stage != MoveStage.OnArm && robot.HasWafer && robot.Fault is null)
                 {
-                    Cassette?.Return(move.Wafer);
-                    move.Chamber.Wafer = null;
+                    TakeFromSource(move);
+                    move.Stage = MoveStage.OnArm;
                 }
+                return;
+            }
+
+            // 마치지 못하고 요청이 사라졌다(Abort, Stop). 로봇이 움직이기 전이면 없던 일이다.
+            // 움직인 뒤라면 웨이퍼가 어디 있는지 지금은 단정할 수 없다. 남겨 두었다가 다음 Run에서 확인한다(ResolveInterruptedMove)
+            if (move.Stage == MoveStage.Requested) move = null;
+        }
+
+        private void TakeFromSource(Move target)
+        {
+            if (target.ToChamber) Cassette?.Take(target.Wafer.Id);
+            else if (ReferenceEquals(target.Chamber.Wafer, target.Wafer)) target.Chamber.Wafer = null;
+        }
+
+        private void PutAtDestination(Move target)
+        {
+            if (target.ToChamber) target.Chamber.Wafer = target.Wafer;
+            else Cassette?.Return(target.Wafer);
+        }
+
+        // 중단된 이송의 웨이퍼가 지금 어디 있는지 로봇의 HasWafer로 가린다. 다시 운전을 시작해 로봇 상태가 확실할 때 부른다.
+        // 로봇이 들고 있으면 OnArm으로 남고(이어서 카세트로 회수), 아니면 장부를 맞추고 끝낸다
+        private void ResolveInterruptedMove()
+        {
+            if (move is null || transferModule.TransferRequested) return;
+
+            bool onArm = transferModule.Robot.HasWafer;
+            if (move.Stage == MoveStage.PickCommanded)
+            {
+                if (onArm)
+                {
+                    TakeFromSource(move);           // 집는 동작은 끝났다
+                    move.Stage = MoveStage.OnArm;
+                }
+                else move = null;                   // 집지 못했다. 웨이퍼는 출발지에 그대로 있다
+            }
+            else if (move.Stage == MoveStage.OnArm && !onArm)
+            {
+                PutAtDestination(move);             // 못 본 사이에(통신 단절 등) 내려놓기까지 끝났다
                 move = null;
             }
-            else if (!transferModule.TransferRequested)
-                move = null;        // 집기 전에 포기했거나 Abort로 지워졌다. 장부는 그대로 둔다
         }
 
         private bool IsProcessDone(ProcessChamber pm) =>
@@ -299,6 +404,15 @@ namespace FabStack.Cluster
             return accepted;
         }
 
+        private bool RequestReturn(Move interrupted)
+        {
+            int baseline = transferModule.TransferCount;
+            if (!transferModule.RequestPlace(loadLockStation, interrupted.Wafer.Id)) return false;
+
+            move = new Move(interrupted.Wafer, interrupted.Chamber, toChamber: false, baseline, MoveStage.OnArm);
+            return true;
+        }
+
         // LL 슬롯 → PM. 공정 요청은 여기서 하지 않는다(Running이 "PM 안의 공정 전 웨이퍼"를 보고 한다)
         private IEnumerable<Step> MoveToChamber(ProcessChamber pm, Wafer wafer)
         {
@@ -317,6 +431,17 @@ namespace FabStack.Cluster
             yield return new Step($"{pm.Name} → {loadLock.Name} 슬롯 {wafer.Id} 이송 요청", Action: () => RequestMove(wafer, pm, toChamber: false));
             yield return WaitFor("이송 완료 대기", () => !transferModule.Busy);
             foreach (Step step in CloseGates(pm)) yield return step;
+        }
+
+        // 중단된 이송으로 로봇이 들고 있는 웨이퍼를 LL의 원래 슬롯에 내려놓는다
+        private IEnumerable<Step> ReturnFromArm(Move interrupted)
+        {
+            yield return new Step($"{loadLock.Name} 진공측 열기 요청", Action: loadLock.RequestOpenVacGate);
+            yield return WaitFor("게이트 열림 대기", () => loadLock.VacGate.State == ValveState.Opened && !loadLock.Busy);
+            yield return new Step($"로봇 → {loadLock.Name} 슬롯 {interrupted.Wafer.Id} 회수 요청", Action: () => RequestReturn(interrupted));
+            yield return WaitFor("이송 완료 대기", () => !transferModule.Busy);
+            yield return new Step($"{loadLock.Name} 게이트 닫기 요청", Action: loadLock.RequestCloseGates);
+            yield return WaitFor("게이트 닫힘 대기", () => loadLock.VacGate.State == ValveState.Closed && !loadLock.Busy);
         }
 
         // 공정 요청과 장부 기록을 한 번에 한다(요청만 되고 기록이 빠지는 순간이 없도록)
@@ -353,6 +478,8 @@ namespace FabStack.Cluster
         // 공정을 마친 웨이퍼는 완료로, 공정 중에 멈춘 웨이퍼는 중단으로 남긴다
         protected override IEnumerable<Step> Aborting()
         {
+            if (LotState == LotState.Running) recovering = true;
+
             MarkProcessed();
             foreach (ProcessChamber pm in processChambers)
             {
@@ -413,11 +540,13 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // B. 랏 진행
+                // B. 랏 진행 (recovering이면 회수만 한다: 새로 넣지도, 공정하지도 않는다)
+                TrackMove();
+                ResolveInterruptedMove();
                 MarkProcessed();
 
-                // 1) 전부 돌아왔고 남은 웨이퍼가 없으면 랏을 끝낸다: LL 벤트(랏에 한 번) → 문 열림 → 배출 대기
-                if (!InFlight && Cassette!.IsComplete)
+                // 1) 장비 안에 웨이퍼가 없고 더 할 것이 없으면 랏을 끝낸다: LL 벤트(랏에 한 번) → 문 열림 → 배출 대기
+                if (!InFlight && (recovering || Cassette!.IsComplete))
                 {
                     foreach (Step step in EndLot())
                     {
@@ -439,17 +568,28 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 3) PM에 들어가 있는 공정 전 웨이퍼: 공정 시작. 끝나기를 여기서 기다리지 않는다
-                ProcessChamber? ready = ReadyChamber();
+                // 3) 중단된 이송으로 로봇이 들고 있는 웨이퍼: 원래 슬롯으로 회수
+                if (move is { Stage: MoveStage.OnArm } interrupted && !transferModule.TransferRequested)
+                {
+                    foreach (Step step in ReturnFromArm(interrupted))
+                    {
+                        yield return step;
+                        if (Halted) break;
+                    }
+                    continue;
+                }
+
+                // 4) PM에 들어가 있는 공정 전 웨이퍼: 공정 시작. 끝나기를 여기서 기다리지 않는다
+                ProcessChamber? ready = recovering ? null : ReadyChamber();
                 if (ready is not null)
                 {
                     yield return new Step($"{ready.Name} 공정 요청", Action: () => BeginProcess(ready));
                     continue;
                 }
 
-                // 4) 공정이 끝난(또는 중단된) 웨이퍼 반출
+                // 5) 공정이 끝난(또는 중단된) 웨이퍼 반출. 회수 중에는 PM에 있는 웨이퍼를 상태와 상관없이 전부 꺼낸다
                 ProcessChamber? done = processChambers.FirstOrDefault(pm => pm.Wafer is not null
-                                                                            && pm.Wafer.State is WaferState.Processed or WaferState.Aborted);
+                                                                            && (recovering || pm.Wafer.State is WaferState.Processed or WaferState.Aborted));
                 if (done is not null)
                 {
                     foreach (Step step in MoveToCassette(done))
@@ -460,11 +600,11 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 5) Stop 요청: 밖에 나와 있는 웨이퍼가 없으면 끝낸다. 랏은 진행 상태로 남아 다음 Run에서 이어진다
+                // 6) Stop 요청: 밖에 나와 있는 웨이퍼가 없으면 끝낸다. 랏은 진행 상태로 남아 다음 Run에서 이어진다
                 if (StopRequested && !InFlight) break;
 
-                // 6) 빈 PM이 있으면 새 웨이퍼 투입 (Stop 요청 중에는 넣지 않는다)
-                if (!StopRequested && NextInsert() is (ProcessChamber free, Wafer next))
+                // 7) 빈 PM이 있으면 새 웨이퍼 투입 (Stop 요청 중에는 넣지 않는다)
+                if (!recovering && !StopRequested && NextInsert() is (ProcessChamber free, Wafer next))
                 {
                     foreach (Step step in MoveToChamber(free, next))
                     {
@@ -474,7 +614,7 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 7) 할 일이 없으면 공정이 끝나기를 기다린다
+                // 8) 할 일이 없으면 공정이 끝나기를 기다린다
                 yield return WaitFor("공정 완료 대기", () => AnyProcessDone || ReadyChamber() is not null || (StopRequested && !InFlight));
             }
 

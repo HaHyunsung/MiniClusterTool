@@ -284,6 +284,48 @@ namespace FabStack.Core.Tests
             Assert.Equal(new[] { "Load", "Start Demo-Lot", "Unload" }, session.LotCommands);
         }
 
+        // 중단된 랏: 안내가 회수 절차를 알려 주고, 데이터 리셋은 한 번 더 물은 뒤에만 실행한다
+        [Fact]
+        public void AbortedLot_GuideExplainsRecovery_ResetAsksBeforeRunning()
+        {
+            FakePrompt prompt = new();
+            MainViewModel vm = new MainViewModel(session, recipes, lotRecipes, queries, now: () => time, prompt: prompt);
+            LotSnapshot aborted = Lot(LotState.Running) with { Recovering = true, CanReset = true };
+
+            session.Snapshot = Sample() with
+            {
+                Tool = new ToolSnapshot(OperationState.Aborted, null, "PM1.Heater: 승온 시간 초과", false, false, false, ""),
+                Lot = aborted
+            };
+            vm.Refresh();
+            Assert.Equal("원인을 조치한 뒤 Fault 해제 → Home → Run (웨이퍼를 자동 회수하고 랏을 끝냅니다)", vm.GuideText);
+
+            session.Snapshot = session.Snapshot with { Tool = new ToolSnapshot(OperationState.Homed, null, null, false, true, false, "") };
+            vm.Refresh();
+            Assert.Equal("Run을 누르면 웨이퍼를 회수하고 랏을 끝냅니다", vm.GuideText);
+
+            session.Snapshot = session.Snapshot with { Tool = new ToolSnapshot(OperationState.Running, "이송 완료 대기", null, false, false, true, "") };
+            vm.Refresh();
+            Assert.Equal("웨이퍼 회수 중 (끝나면 배출 대기)", vm.GuideText);
+            Assert.Equal("회수 중", vm.Overview.LotStateText);
+
+            // 데이터 리셋: 아니오를 누르면 아무 일도 없다
+            Assert.True(vm.ResetLotCommand.CanExecute(null));
+            prompt.Answer = false;
+            vm.ResetLotCommand.Execute(null);
+            Assert.Equal(1, prompt.Asked);
+            Assert.Empty(session.LotCommands);
+
+            prompt.Answer = true;
+            vm.ResetLotCommand.Execute(null);
+            Assert.Equal(new[] { "Reset" }, session.LotCommands);
+
+            session.Snapshot = session.Snapshot with { Lot = Lot(LotState.None) with { ResetBlocked = "지울 랏·웨이퍼 데이터 없음" } };
+            vm.Refresh();
+            Assert.False(vm.ResetLotCommand.CanExecute(null));
+            Assert.Equal("지울 랏·웨이퍼 데이터 없음", vm.ResetBlocked);
+        }
+
         [Fact]
         public void Guide_FollowsStartupSequence()
         {
@@ -539,6 +581,18 @@ namespace FabStack.Core.Tests
 
         #region Test types
         // 가짜 장비 창구. 넣어 둔 스냅샷을 돌려주고, 받은 명령을 적어 둔다
+        private sealed class FakePrompt : IUserPrompt
+        {
+            public bool Answer { get; set; }
+            public int Asked { get; private set; }
+
+            public bool Confirm(string title, string message)
+            {
+                Asked++;
+                return Answer;
+            }
+        }
+
         private sealed class FakeSession : IClusterSession
         {
             public ClusterSnapshot Snapshot { get; set; } = null!;
@@ -566,6 +620,12 @@ namespace FabStack.Core.Tests
             public CommandResult ChangeMode(OperationMode mode)
             {
                 ModeChanges.Add(mode);
+                return NextResult;
+            }
+
+            public CommandResult ResetLotData()
+            {
+                LotCommands.Add("Reset");
                 return NextResult;
             }
 

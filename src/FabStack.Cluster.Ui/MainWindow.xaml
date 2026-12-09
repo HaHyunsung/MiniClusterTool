@@ -92,7 +92,7 @@
             </DockPanel>
         </Border>
 
-        <!-- 상단 2줄: 랏. 왼쪽부터 순서대로 누른다: 투입 → Lot 레시피 선택 → 시작 → (완료 후) 배출.
+        <!-- 상단 2줄: 랏. 왼쪽부터 순서대로 누른다: 투입 → Lot 레시피 선택 → 시작 → (완료 후) 배출. 데이터 리셋은 따로 떨어뜨려 둔다.
              꺼진 버튼에 마우스를 올리면 막힌 이유가 나온다. 오른쪽 끝은 지금 할 일 안내 -->
         <Border DockPanel.Dock="Top" Background="{StaticResource SubHeaderBrush}" Padding="14,7">
             <DockPanel>
@@ -124,6 +124,11 @@
 
                     <TextBlock Style="{StaticResource HeaderCaption}" Text="완료" />
                     <TextBlock Style="{StaticResource HeaderValue}" Text="{Binding ProgressText}" />
+
+                    <!-- 마지막 수단: 장비가 Aborted일 때만 켜진다. 누르면 한 번 더 묻는다 -->
+                    <Button Style="{StaticResource LotButton}" Content="데이터 리셋" Command="{Binding ResetLotCommand}" Margin="24,0,0,0" Padding="8,0"
+                            ToolTip="{Binding ResetBlocked}" ToolTipService.ShowOnDisabled="True"
+                            ToolTipService.IsEnabled="{Binding ResetBlocked, Converter={StaticResource EmptyToFalse}}" />
                 </StackPanel>
             </DockPanel>
         </Border>

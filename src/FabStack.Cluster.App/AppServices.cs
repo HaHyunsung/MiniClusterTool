@@ -11,7 +11,8 @@ namespace FabStack.Cluster.App
             services.AddSingleton(provider => new MainViewModel(provider.GetRequiredService<IClusterSession>(),
                                                                 provider.GetRequiredService<IRecipeRepository>(),
                                                                 provider.GetRequiredService<ILotRecipeRepository>(),
-                                                                provider.GetRequiredService<IHistoryQueries>()));
+                                                                provider.GetRequiredService<IHistoryQueries>(),
+                                                                prompt: provider.GetService<IUserPrompt>()));
             return services;
         }
     }

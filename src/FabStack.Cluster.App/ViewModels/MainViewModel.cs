@@ -41,9 +41,11 @@ namespace FabStack.Cluster.App.ViewModels
         private bool canLoad;
         private bool canStart;
         private bool canUnload;
+        private bool canReset;
         private string loadBlocked = "";
         private string startBlocked = "";
         private string unloadBlocked = "";
+        private string resetBlocked = "";
         private int selectedTab;
         private string lastMessage = "";
         #endregion
@@ -97,6 +99,7 @@ namespace FabStack.Cluster.App.ViewModels
         public string LoadBlocked { get => loadBlocked; private set => SetProperty(ref loadBlocked, value); }
         public string StartBlocked { get => startBlocked; private set => SetProperty(ref startBlocked, value); }
         public string UnloadBlocked { get => unloadBlocked; private set => SetProperty(ref unloadBlocked, value); }
+        public string ResetBlocked { get => resetBlocked; private set => SetProperty(ref resetBlocked, value); }
 
         // 탭: 0 Overview, 1 Manual, 2 레시피, 3 알람·이력. 레시피는 열 때 한 번 읽고, 알람·이력은 열려 있는 동안 1초마다 다시 읽는다
         public int SelectedTab
@@ -124,12 +127,14 @@ namespace FabStack.Cluster.App.ViewModels
         public RelayCommand LoadLotCommand { get; }         // 랏 투입 → 시작 → 배출. 받아들일지는 장비가 정한다
         public RelayCommand StartLotCommand { get; }
         public RelayCommand UnloadLotCommand { get; }
+        public RelayCommand ResetLotCommand { get; }        // 데이터 리셋. 누르면 한 번 더 묻는다
         #endregion
 
         #region Constructor
         // now: 메시지에 찍을 시각. 테스트에서 고정하려고 받는다
+        // prompt: 데이터 리셋 전에 묻는 창구. 없으면 묻지 않고 실행한다
         public MainViewModel(IClusterSession session, IRecipeRepository recipes, ILotRecipeRepository lotRecipes, IHistoryQueries queries,
-                             Func<DateTimeOffset>? now = null)
+                             Func<DateTimeOffset>? now = null, IUserPrompt? prompt = null)
         {
             this.session = session;
             this.lotRecipes = lotRecipes;
@@ -150,12 +155,20 @@ namespace FabStack.Cluster.App.ViewModels
             StartLotCommand = new RelayCommand(() => Report(session.StartLot(SelectedLotRecipe ?? "")),
                                                () => canStart && !string.IsNullOrEmpty(SelectedLotRecipe));
             UnloadLotCommand = new RelayCommand(() => Report(session.UnloadLot()), () => canUnload);
+            ResetLotCommand = new RelayCommand(() =>
+            {
+                if (prompt is not null && !prompt.Confirm("데이터 리셋", ResetQuestion)) return;
+                Report(session.ResetLotData());
+            }, () => canReset);
 
             ReloadLotRecipes();
         }
         #endregion
 
         #region Methods
+        private const string ResetQuestion =
+            "랏과 웨이퍼 데이터를 모두 지웁니다.\n장비 안의 웨이퍼와 카세트를 손으로 전부 꺼낸 뒤에만 하세요.\n진행 중이던 랏은 중단으로 기록됩니다. 계속할까요?";
+
         // 화면 타이머가 UI 스레드에서 부른다
         public void Refresh()
         {
@@ -180,6 +193,7 @@ namespace FabStack.Cluster.App.ViewModels
             LoadBlocked = lot.LoadBlocked;
             StartBlocked = lot.StartBlocked;
             UnloadBlocked = lot.UnloadBlocked;
+            ResetBlocked = lot.ResetBlocked;
             GuideText = Guide(snapshot, done, wafers);
 
             SetCan(ref canHome, snapshot.Tool.CanHome, HomeCommand);
@@ -188,6 +202,7 @@ namespace FabStack.Cluster.App.ViewModels
             SetCan(ref canLoad, lot.CanLoad, LoadLotCommand);
             SetCan(ref canStart, lot.CanStart, StartLotCommand);
             SetCan(ref canUnload, lot.CanUnload, UnloadLotCommand);
+            SetCan(ref canReset, lot.CanReset, ResetLotCommand);
 
             ApplyAlarms(snapshot);
             Overview.Apply(snapshot);
@@ -200,20 +215,25 @@ namespace FabStack.Cluster.App.ViewModels
         private static string Guide(ClusterSnapshot snapshot, int done, int wafers)
         {
             if (!snapshot.Connected) return "장비 연결을 기다리는 중";
-            if (snapshot.Tool.Fault is not null) return "원인을 조치한 뒤 Fault 해제 → Home";
+            bool recovering = snapshot.Lot.Recovering;
+            if (snapshot.Tool.Fault is not null)
+                return recovering ? "원인을 조치한 뒤 Fault 해제 → Home → Run (웨이퍼를 자동 회수하고 랏을 끝냅니다)" : "원인을 조치한 뒤 Fault 해제 → Home";
             if (snapshot.Mode != OperationMode.Auto) return $"{snapshot.Mode} 모드 (자동 운전은 Auto로 전환 후)";
 
             LotSnapshot lot = snapshot.Lot;
             switch (snapshot.Tool.State)
             {
                 case OperationState.None: return "장비 상태 확인 중";
-                case OperationState.Aborted: return "Home을 누르세요";
+                case OperationState.Aborted:
+                    return recovering ? "Home → Run을 누르면 웨이퍼를 회수하고 랏을 끝냅니다" : "Home을 누르세요";
                 case OperationState.Homing: return "홈 동작 중";
                 case OperationState.Homed:
                 case OperationState.Stopped:
-                    return snapshot.Tool.CanRun ? "Run을 누르면 자동 운전을 시작합니다" : $"Run 불가: {snapshot.Tool.RunBlocked}";
+                    return !snapshot.Tool.CanRun ? $"Run 불가: {snapshot.Tool.RunBlocked}"
+                        : recovering ? "Run을 누르면 웨이퍼를 회수하고 랏을 끝냅니다"
+                        : "Run을 누르면 자동 운전을 시작합니다";
                 case OperationState.Stopping: return "사이클 스톱 중 (나와 있는 웨이퍼 회수)";
-                case OperationState.Running: return $"랏 진행 중 {done} / {wafers}";
+                case OperationState.Running: return recovering ? "웨이퍼 회수 중 (끝나면 배출 대기)" : $"랏 진행 중 {done} / {wafers}";
                 case OperationState.Idle:
                     return lot.State switch
                     {

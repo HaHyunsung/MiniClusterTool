@@ -55,6 +55,7 @@ namespace FabStack.Cluster.Ui
                                           built.LotRecipes, built.Recipes);
             });
             collection.AddClusterViewModels();
+            collection.AddSingleton<IUserPrompt, MessageBoxPrompt>();
             collection.AddSingleton<MainWindow>();
             services = collection.BuildServiceProvider();
 

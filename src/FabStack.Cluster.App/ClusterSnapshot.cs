@@ -110,7 +110,10 @@ namespace FabStack.Cluster.App
         bool CanStart,                  // 레시피와 무관한 조건만 본다. 레시피 검증은 시작을 누를 때 한다
         string StartBlocked,
         bool CanUnload,
-        string UnloadBlocked);
+        string UnloadBlocked,
+        bool Recovering = false,        // Abort로 멈춘 랏. 다시 Run하면 웨이퍼를 회수하고 랏을 끝낸다
+        bool CanReset = false,          // 데이터 리셋 가능 여부와 막힌 이유
+        string ResetBlocked = "");
 
     public sealed record ToolSnapshot(OperationState State, string? Step, string? Fault, bool CanHome, bool CanRun, bool CanStop,
                                       string RunBlocked);      // Run이 장비 조건으로 막혀 있으면 그 이유

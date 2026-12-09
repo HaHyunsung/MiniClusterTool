@@ -160,6 +160,41 @@ namespace FabStack.Core.Tests
             Assert.Null(tm.Fault);
         }
 
+        // 내려놓기만 하는 요청: 로봇이 이미 웨이퍼를 들고 있을 때만 받는다 (중단된 이송의 회수용)
+        [Fact]
+        public void RequestPlace_OnlyWithWaferOnArm_PlacesWithoutPick()
+        {
+            ToIdleAtVacuum();
+            Assert.True(llGate.Open());
+            Assert.True(pmGate.Open());
+            RunUntil(() => llGate.State == ValveState.Opened && pmGate.State == ValveState.Opened, TimeSpan.FromSeconds(1));
+
+            Assert.False(tm.RequestPlace(LL, 3));                       // 암이 비어 있다
+
+            // 집은 직후에 Abort해서 웨이퍼를 든 채 멈춘 상황을 만든다
+            Assert.True(tm.RequestTransfer(LL, PM1, pickSlot: 3));
+            RunUntil(() => robot.HasWafer, TimeSpan.FromSeconds(1));
+            Assert.True(tm.Abort());
+            RunUntil(() => tm.State == OperationState.Aborted && robot.State != RobotState.Moving, TimeSpan.FromSeconds(2));
+            Assert.True(robot.HasWafer);                                // 내려놓기 전에 멈췄다
+
+            int before = tm.TransferCount;
+            Assert.True(tm.Home());
+            RunUntil(() => tm.State == OperationState.Homed, TimeSpan.FromSeconds(2));
+            Assert.True(tm.Run());
+            RunUntil(() => tm.State == OperationState.Idle && !tm.Busy, TimeSpan.FromSeconds(6));
+
+            Assert.True(tm.RequestPlace(LL, 3));
+            Assert.Null(tm.Source);
+            Assert.True(tm.TransferRequested);
+            RunUntil(() => !tm.TransferRequested, TimeSpan.FromSeconds(2));
+
+            Assert.False(robot.HasWafer);
+            Assert.Equal(3, robot.Slot);
+            Assert.Equal(before + 1, tm.TransferCount);
+            Assert.Null(tm.Fault);
+        }
+
         [Fact]
         public void Interlock_GateCloseRejected_WhileRobotInside()
         {
