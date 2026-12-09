@@ -9,12 +9,6 @@ namespace FabStack.Core.Tests
     // 시뮬레이터와 같은 방법(SimCluster + ClusterBuilder)으로 조립한 장비가 끝까지 도는지 확인한다
     public class ClusterBuilderTest
     {
-        private sealed class CapturingHistory : IWaferHistoryLog
-        {
-            public List<WaferProcessRecord> Records { get; } = new();
-            public void Record(WaferProcessRecord record) => Records.Add(record);
-        }
-
         [Fact]
         public void BuiltFromSimCluster_ThreeWafers_AllProcessed_AndRecorded()
         {
@@ -28,10 +22,7 @@ namespace FabStack.Core.Tests
                                                PumpDownTimeout: TimeSpan.FromSeconds(10), VentTimeout: TimeSpan.FromSeconds(10)),
                 ModuleTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(5)),
                 ToolTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(10)),
-                Recipe: new ProcessRecipe("Test", Temperature: 200, GasOpen: new[] { true, false, true },
-                                          HoldTime: TimeSpan.FromSeconds(1), RampTimeout: TimeSpan.FromSeconds(10)),
-                WaferCount: 3,
-                CassetteId: "CST-T");
+                SlotCount: 5);
             CapturingHistory history = new CapturingHistory();
             ClusterTool tool = ClusterBuilder.Build(sim.Devices, settings, new ModeSelector(OperationMode.Auto), clock, scanCycle, history);
 
@@ -54,22 +45,28 @@ namespace FabStack.Core.Tests
             Assert.True(tool.Home());
             RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));
             Assert.True(tool.Run());
-            RunUntil(() => tool.Cassette.IsComplete && tool.State == OperationState.Idle, TimeSpan.FromSeconds(300));
+            RunUntil(() => tool.LoadPermissive.IsAllowed, TimeSpan.FromSeconds(60));      // LL 문이 열리면 투입
+            Assert.True(tool.LoadLot("LOT-T"));
+            Assert.True(tool.StartLot(TestLots.Job(3, TestLots.Process(holdSeconds: 1))));
+            RunUntil(() => tool.LotState == LotState.Completed && tool.State == OperationState.Idle, TimeSpan.FromSeconds(300));
 
-            Assert.Equal(3, tool.Cassette.Wafers.Count(w => w.State == WaferState.Processed));
+            Assert.Equal(new ToolLayout(5, new[] { new ChamberLayout("PM1", 3), new ChamberLayout("PM2", 3) }).SlotCount, tool.Layout.SlotCount);
+            Assert.Equal(new[] { new ChamberLayout("PM1", 3), new ChamberLayout("PM2", 3) }, tool.Layout.Chambers);
+            Assert.Equal(3, tool.Cassette!.Wafers.Count(w => w.State == WaferState.Processed));
             Assert.Null(tool.Fault);
 
             // 처리 이력: 웨이퍼마다 한 건, 처리한 챔버와 시각, 레시피 버전
-            Assert.Equal(new[] { 1, 2, 3 }, history.Records.Select(r => r.WaferId).OrderBy(id => id));
-            Assert.All(history.Records, r =>
+            Assert.Equal(new[] { 1, 2, 3 }, history.Wafers.Select(r => r.WaferId).OrderBy(id => id));
+            Assert.All(history.Wafers, r =>
             {
-                Assert.Equal("CST-T", r.CassetteId);
+                Assert.Equal("LOT-T", r.LotId);
                 Assert.Equal(WaferResult.Processed, r.Result);
                 Assert.Equal("Test", r.RecipeName);
                 Assert.Equal(1, r.RecipeVersion);
                 Assert.True(r.EndedAt - r.StartedAt >= TimeSpan.FromSeconds(1));   // 유지 시간 이상
                 Assert.Equal(tool.Cassette.Wafers[r.WaferId - 1].ProcessedBy, r.Chamber);
             });
+            Assert.Equal(LotResult.Completed, Assert.Single(history.Lots).Result);
         }
     }
 }

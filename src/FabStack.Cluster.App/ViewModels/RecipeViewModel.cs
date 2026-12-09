@@ -1,0 +1,414 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+
+namespace FabStack.Cluster.App.ViewModels
+{
+    // Process 레시피의 가스 밸브 한 개
+    public sealed class GasItemViewModel : ObservableObject
+    {
+        #region Fields
+        private bool isOpen;
+        #endregion
+
+        #region Properties
+        public string Name { get; }
+        public bool IsOpen { get => isOpen; set => SetProperty(ref isOpen, value); }
+        #endregion
+
+        #region Constructor
+        public GasItemViewModel(string name)
+        {
+            Name = name;
+        }
+        #endregion
+    }
+
+    // Lot 레시피의 슬롯 한 줄: 웨이퍼 유무, Process 레시피, 챔버.
+    // 고를 수 있는 값 목록(ProcessChoices, ChamberChoices)도 줄마다 들고 있어서, 화면의 콤보 상자가 줄 하나만 보고 그릴 수 있다
+    public sealed class LotSlotRowViewModel : ObservableObject
+    {
+        #region Fields
+        private bool hasWafer;
+        private string? processRecipe;
+        private string chamber = RecipeViewModel.AutoChamber;
+        #endregion
+
+        #region Properties
+        public int Number { get; }
+        public ObservableCollection<string> ProcessChoices { get; }
+        public ObservableCollection<string> ChamberChoices { get; }
+
+        // 웨이퍼를 넣었는데 레시피가 비어 있으면 목록의 첫 번째로 채운다(빈 칸으로 저장하려다 검증에 걸리는 일을 줄인다)
+        public bool HasWafer
+        {
+            get => hasWafer;
+            set
+            {
+                if (SetProperty(ref hasWafer, value) && value && ProcessRecipe is null)
+                    ProcessRecipe = ProcessChoices.FirstOrDefault();
+            }
+        }
+
+        public string? ProcessRecipe { get => processRecipe; set => SetProperty(ref processRecipe, value); }
+        public string Chamber { get => chamber; set => SetProperty(ref chamber, value ?? RecipeViewModel.AutoChamber); }
+        #endregion
+
+        #region Constructor
+        public LotSlotRowViewModel(int number, ObservableCollection<string> processChoices, ObservableCollection<string> chamberChoices)
+        {
+            Number = number;
+            ProcessChoices = processChoices;
+            ChamberChoices = chamberChoices;
+        }
+        #endregion
+    }
+
+    // 레시피 화면: Process 레시피와 Lot 레시피를 고르고, 고치고, 검증해서 새 버전으로 저장한다.
+    //
+    // 저장 규칙
+    // - 저장은 항상 새 버전 추가다. 이미 저장된 버전은 바뀌지 않으므로, 지난 처리 이력이 가리키는 조건은 그대로 남는다.
+    // - 검증(RecipeRules)에 걸리면 저장하지 않고 이유를 보여 준다. 랏을 시작할 때도 같은 규칙으로 다시 검증한다.
+    // - 진행 중인 랏은 시작할 때의 버전으로 끝까지 돈다. 새 버전은 다음 랏부터 쓰인다.
+    // DB는 화면을 열 때와 저장할 때만 읽고 쓴다(작은 조회라 화면 스레드에서 바로 한다)
+    public sealed class RecipeViewModel : ObservableObject
+    {
+        #region Fields
+        public const string AutoChamber = "자동";
+
+        private readonly IRecipeRepository recipes;
+        private readonly ILotRecipeRepository lotRecipes;
+        private readonly ToolLayout layout;
+        private readonly Action? onSaved;
+
+        private string? selectedProcess;
+        private string processName = "";
+        private double temperature;
+        private double holdSeconds;
+        private double rampTimeoutSeconds;
+        private string processVersionText = "";
+        private string processMessage = "";
+        private bool processHasError;
+
+        private string? selectedLot;
+        private string lotName = "";
+        private string lotVersionText = "";
+        private string lotMessage = "";
+        private bool lotHasError;
+        private string? bulkProcess;
+        private string bulkChamber = AutoChamber;
+        #endregion
+
+        #region Properties
+        // Process 레시피
+        public ObservableCollection<string> ProcessNames { get; } = new();
+
+        public string? SelectedProcess
+        {
+            get => selectedProcess;
+            set
+            {
+                if (SetProperty(ref selectedProcess, value) && value is not null) ShowProcess(recipes.GetLatest(value));
+            }
+        }
+
+        public string ProcessName { get => processName; set => SetProperty(ref processName, value); }
+        public double Temperature { get => temperature; set => SetProperty(ref temperature, value); }
+        public double HoldSeconds { get => holdSeconds; set => SetProperty(ref holdSeconds, value); }
+        public double RampTimeoutSeconds { get => rampTimeoutSeconds; set => SetProperty(ref rampTimeoutSeconds, value); }
+        public ObservableCollection<GasItemViewModel> Gases { get; } = new();
+        public string ProcessVersionText { get => processVersionText; private set => SetProperty(ref processVersionText, value); }
+        public ObservableCollection<string> ProcessVersions { get; } = new();       // 버전 이력 (최신부터)
+        public string ProcessMessage { get => processMessage; private set => SetProperty(ref processMessage, value); }
+        public bool ProcessHasError { get => processHasError; private set => SetProperty(ref processHasError, value); }
+
+        // Lot 레시피
+        public ObservableCollection<string> LotNames { get; } = new();
+
+        public string? SelectedLot
+        {
+            get => selectedLot;
+            set
+            {
+                if (SetProperty(ref selectedLot, value) && value is not null) ShowLot(lotRecipes.GetLatest(value));
+            }
+        }
+
+        public string LotName { get => lotName; set => SetProperty(ref lotName, value); }
+        public ObservableCollection<LotSlotRowViewModel> LotSlots { get; } = new();     // 슬롯 수만큼, 1번부터
+        public ObservableCollection<string> ChamberChoices { get; } = new();            // "자동" + 챔버 이름
+        public string? BulkProcess { get => bulkProcess; set => SetProperty(ref bulkProcess, value); }       // 일괄 적용할 값
+        public string BulkChamber { get => bulkChamber; set => SetProperty(ref bulkChamber, value ?? AutoChamber); }
+        public string LotVersionText { get => lotVersionText; private set => SetProperty(ref lotVersionText, value); }
+        public ObservableCollection<string> LotVersions { get; } = new();
+        public string LotMessage { get => lotMessage; private set => SetProperty(ref lotMessage, value); }
+        public bool LotHasError { get => lotHasError; private set => SetProperty(ref lotHasError, value); }
+
+        public RelayCommand NewProcessCommand { get; }
+        public RelayCommand SaveProcessCommand { get; }
+        public RelayCommand NewLotCommand { get; }
+        public RelayCommand FillAllCommand { get; }         // 모든 슬롯에 웨이퍼 + 일괄 값
+        public RelayCommand ClearAllCommand { get; }        // 모든 슬롯 비우기
+        public RelayCommand CheckLotCommand { get; }        // 저장하지 않고 검증만
+        public RelayCommand SaveLotCommand { get; }
+        #endregion
+
+        #region Constructor
+        // onSaved: 저장할 때마다 불린다(상단의 Lot 레시피 목록을 다시 읽게 하려고)
+        public RecipeViewModel(IRecipeRepository recipes, ILotRecipeRepository lotRecipes, ToolLayout layout, Action? onSaved = null)
+        {
+            this.recipes = recipes;
+            this.lotRecipes = lotRecipes;
+            this.layout = layout;
+            this.onSaved = onSaved;
+
+            int gasCount = layout.Chambers.Count == 0 ? 0 : layout.Chambers.Max(chamber => chamber.GasCount);
+            for (int i = 0; i < gasCount; i++)
+                Gases.Add(new GasItemViewModel($"Gas{i + 1}"));
+
+            ChamberChoices.Add(AutoChamber);
+            foreach (ChamberLayout chamber in layout.Chambers)
+                ChamberChoices.Add(chamber.Name);
+
+            for (int number = 1; number <= layout.SlotCount; number++)
+                LotSlots.Add(new LotSlotRowViewModel(number, ProcessNames, ChamberChoices));
+
+            NewProcessCommand = new RelayCommand(NewProcess);
+            SaveProcessCommand = new RelayCommand(SaveProcess);
+            NewLotCommand = new RelayCommand(NewLot);
+            FillAllCommand = new RelayCommand(FillAll);
+            ClearAllCommand = new RelayCommand(ClearAll);
+            CheckLotCommand = new RelayCommand(() => CheckLot());
+            SaveLotCommand = new RelayCommand(SaveLot);
+
+            NewProcess();
+            NewLot();
+        }
+        #endregion
+
+        #region Methods
+        // 화면을 열 때. 이름 목록을 DB에서 다시 읽고, 고른 것이 없으면 첫 번째를 보여 준다
+        public void Reload()
+        {
+            Replace(ProcessNames, recipes.GetNames());
+            Replace(LotNames, lotRecipes.GetNames());
+
+            if (SelectedProcess is null || !ProcessNames.Contains(SelectedProcess)) SelectedProcess = ProcessNames.FirstOrDefault();
+            if (SelectedLot is null || !LotNames.Contains(SelectedLot)) SelectedLot = LotNames.FirstOrDefault();
+            BulkProcess ??= ProcessNames.FirstOrDefault();
+        }
+
+        // 목록을 새 내용에 맞춘다. 통째로 비웠다 채우지 않고 달라진 것만 빼고 넣는다:
+        // 비우는 순간 이 목록에 묶인 콤보 상자들이 고른 값을 잃기 때문이다
+        public static void Replace(ObservableCollection<string> target, IReadOnlyList<string> items)
+        {
+            for (int i = target.Count - 1; i >= 0; i--)
+                if (!items.Contains(target[i])) target.RemoveAt(i);
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (i < target.Count && target[i] == items[i]) continue;
+
+                int at = target.IndexOf(items[i]);
+                if (at >= 0) target.Move(at, i);
+                else target.Insert(i, items[i]);
+            }
+        }
+
+        // ---- Process 레시피 ----
+
+        private void NewProcess()
+        {
+            selectedProcess = null;
+            OnPropertyChanged(nameof(SelectedProcess));
+
+            ProcessName = "";
+            Temperature = 200;
+            HoldSeconds = 5;
+            RampTimeoutSeconds = 15;
+            foreach (GasItemViewModel gas in Gases) gas.IsOpen = false;
+            ProcessVersions.Clear();
+            ProcessVersionText = "새 레시피";
+            SetProcessMessage("", error: false);
+        }
+
+        private void ShowProcess(ProcessRecipe? recipe)
+        {
+            if (recipe is null) return;
+
+            ProcessName = recipe.Name;
+            Temperature = recipe.Temperature;
+            HoldSeconds = recipe.HoldTime.TotalSeconds;
+            RampTimeoutSeconds = recipe.RampTimeout.TotalSeconds;
+            for (int i = 0; i < Gases.Count; i++)
+                Gases[i].IsOpen = i < recipe.GasOpen.Count && recipe.GasOpen[i];
+
+            ProcessVersions.Clear();
+            foreach (ProcessRecipe version in recipes.GetVersions(recipe.Name).Reverse())
+                ProcessVersions.Add(Describe(version));
+            ProcessVersionText = $"저장된 최신 v{recipe.Version}";
+            SetProcessMessage("", error: false);
+        }
+
+        public static string Describe(ProcessRecipe recipe) =>
+            $"v{recipe.Version}   {recipe.Temperature:0.#} ℃   가스 {GasText(recipe)}   유지 {recipe.HoldTime.TotalSeconds:0.#}초   승온 제한 {recipe.RampTimeout.TotalSeconds:0.#}초";
+
+        public static string GasText(ProcessRecipe recipe) => string.Join("", recipe.GasOpen.Select(open => open ? "O" : "-"));
+
+        private ProcessRecipe EditedProcess() =>
+            new ProcessRecipe(ProcessName.Trim(), Temperature, Gases.Select(gas => gas.IsOpen).ToList(),
+                              ToTime(HoldSeconds), ToTime(RampTimeoutSeconds));
+
+        // 숫자 칸이 비정상이어도(NaN, 너무 큰 값) 예외 없이 검증에서 걸리게 한다
+        private static TimeSpan ToTime(double seconds) =>
+            double.IsNaN(seconds) || seconds < 0 || seconds > 86400 ? TimeSpan.Zero : TimeSpan.FromSeconds(seconds);
+
+        private void SaveProcess()
+        {
+            ProcessRecipe edited = EditedProcess();
+
+            IReadOnlyList<string> errors = RecipeRules.Validate(edited, layout);
+            if (errors.Count > 0)
+            {
+                SetProcessMessage("저장 안 됨: " + string.Join(" / ", errors), error: true);
+                return;
+            }
+
+            ProcessRecipe? latest = recipes.GetLatest(edited.Name);
+            if (latest is not null && Same(latest, edited))
+            {
+                SetProcessMessage($"바뀐 내용이 없습니다 (v{latest.Version}과 같음)", error: false);
+                return;
+            }
+
+            ProcessRecipe saved = recipes.SaveNewVersion(edited);
+            Reload();
+            selectedProcess = null;                 // 같은 이름이어도 새 버전을 다시 보여 주도록
+            SelectedProcess = saved.Name;
+            SetProcessMessage($"저장: {saved.Name} v{saved.Version}. 다음에 시작하는 랏부터 쓰입니다", error: false);
+            onSaved?.Invoke();
+        }
+
+        private static bool Same(ProcessRecipe a, ProcessRecipe b) =>
+            a.Temperature.Equals(b.Temperature) && a.HoldTime == b.HoldTime && a.RampTimeout == b.RampTimeout
+            && a.GasOpen.SequenceEqual(b.GasOpen);
+
+        private void SetProcessMessage(string message, bool error)
+        {
+            ProcessMessage = message;
+            ProcessHasError = error;
+        }
+
+        // ---- Lot 레시피 ----
+
+        private void NewLot()
+        {
+            selectedLot = null;
+            OnPropertyChanged(nameof(SelectedLot));
+
+            LotName = "";
+            foreach (LotSlotRowViewModel row in LotSlots)
+            {
+                row.HasWafer = false;
+                row.ProcessRecipe = null;
+                row.Chamber = AutoChamber;
+            }
+            LotVersions.Clear();
+            LotVersionText = "새 레시피";
+            SetLotMessage("", error: false);
+        }
+
+        private void ShowLot(LotRecipe? recipe)
+        {
+            if (recipe is null) return;
+
+            LotName = recipe.Name;
+            Dictionary<int, LotSlot> bySlot = recipe.Slots.ToDictionary(slot => slot.Slot);
+            foreach (LotSlotRowViewModel row in LotSlots)
+            {
+                bool found = bySlot.TryGetValue(row.Number, out LotSlot? slot);
+                row.HasWafer = found;
+                row.ProcessRecipe = found ? slot!.ProcessRecipe : null;
+                row.Chamber = found ? slot!.Chamber ?? AutoChamber : AutoChamber;
+            }
+
+            LotVersions.Clear();
+            foreach (LotRecipe version in lotRecipes.GetVersions(recipe.Name).Reverse())
+                LotVersions.Add(Describe(version));
+            LotVersionText = $"저장된 최신 v{recipe.Version}";
+            SetLotMessage("", error: false);
+        }
+
+        // "v2   웨이퍼 10매   Demo 10   자동 8, PM1 2"
+        public static string Describe(LotRecipe recipe)
+        {
+            string byProcess = string.Join(", ", recipe.Slots.GroupBy(slot => slot.ProcessRecipe).Select(group => $"{group.Key} {group.Count()}"));
+            string byChamber = string.Join(", ", recipe.Slots.GroupBy(slot => slot.Chamber ?? AutoChamber).Select(group => $"{group.Key} {group.Count()}"));
+            return $"v{recipe.Version}   웨이퍼 {recipe.Slots.Count}매   {byProcess}   {byChamber}";
+        }
+
+        private void FillAll()
+        {
+            foreach (LotSlotRowViewModel row in LotSlots)
+            {
+                row.HasWafer = true;
+                row.ProcessRecipe = BulkProcess;
+                row.Chamber = BulkChamber;
+            }
+        }
+
+        private void ClearAll()
+        {
+            foreach (LotSlotRowViewModel row in LotSlots)
+                row.HasWafer = false;
+        }
+
+        private LotRecipe EditedLot() =>
+            new LotRecipe(LotName.Trim(),
+                          LotSlots.Where(row => row.HasWafer)
+                                  .Select(row => new LotSlot(row.Number, row.ProcessRecipe ?? "", row.Chamber == AutoChamber ? null : row.Chamber))
+                                  .ToList());
+
+        // 검증 결과를 메시지에 쓰고, 통과했으면 true
+        private bool CheckLot()
+        {
+            IReadOnlyList<string> errors = RecipeRules.Validate(EditedLot(), recipes.GetLatest, layout);
+            if (errors.Count > 0)
+            {
+                SetLotMessage("검증 실패: " + string.Join(" / ", errors), error: true);
+                return false;
+            }
+
+            SetLotMessage($"검증 통과: 웨이퍼 {LotSlots.Count(row => row.HasWafer)}매", error: false);
+            return true;
+        }
+
+        private void SaveLot()
+        {
+            if (!CheckLot()) return;
+
+            LotRecipe edited = EditedLot();
+            LotRecipe? latest = lotRecipes.GetLatest(edited.Name);
+            if (latest is not null && latest.Slots.SequenceEqual(edited.Slots))
+            {
+                SetLotMessage($"바뀐 내용이 없습니다 (v{latest.Version}과 같음)", error: false);
+                return;
+            }
+
+            LotRecipe saved = lotRecipes.SaveNewVersion(edited);
+            Reload();
+            selectedLot = null;
+            SelectedLot = saved.Name;
+            SetLotMessage($"저장: {saved.Name} v{saved.Version}. 다음에 시작하는 랏부터 쓰입니다", error: false);
+            onSaved?.Invoke();
+        }
+
+        private void SetLotMessage(string message, bool error)
+        {
+            LotMessage = message;
+            LotHasError = error;
+        }
+        #endregion
+    }
+}

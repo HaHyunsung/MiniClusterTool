@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 using FabStack.Cluster;
 using FabStack.Cluster.App;
 using FabStack.Cluster.App.ViewModels;
@@ -13,14 +14,21 @@ namespace FabStack.Core.Tests
     public class ViewModelTest
     {
         #region Fields
+        private static readonly DateTimeOffset Now = new(2026, 1, 1, 9, 30, 0, TimeSpan.Zero);
+
         private readonly FakeSession session = new();
+        private readonly MemoryRecipes recipes = new();
+        private readonly MemoryLotRecipes lotRecipes = new();
+        private readonly FakeHistoryQueries queries = new();
         private readonly MainViewModel main;
         #endregion
 
         #region Constructor
         public ViewModelTest()
         {
-            main = new MainViewModel(session, now: () => new DateTimeOffset(2026, 1, 1, 9, 30, 0, TimeSpan.Zero));
+            recipes.SaveNewVersion(TestLots.Process("Demo"));
+            lotRecipes.SaveNewVersion(new LotRecipe("Demo-Lot", new[] { new LotSlot(1, "Demo"), new LotSlot(2, "Demo") }));
+            main = new MainViewModel(session, recipes, lotRecipes, queries, now: () => Now);
         }
         #endregion
 
@@ -30,13 +38,12 @@ namespace FabStack.Core.Tests
         {
             session.Snapshot = Sample() with
             {
-                Tool = new ToolSnapshot(OperationState.Running, "PM1 공정 요청", null, false, false, true),
-                Slots = new[]
-                {
-                    new SlotSnapshot(1, true, WaferState.Processed),
-                    new SlotSnapshot(2, false, WaferState.Processing),
-                    new SlotSnapshot(3, true, WaferState.Unprocessed)
-                }
+                Tool = new ToolSnapshot(OperationState.Running, "PM1 공정 요청", null, false, false, true, ""),
+                Lot = Lot(LotState.Running,
+                          new SlotSnapshot(1, true, true, WaferState.Processed, "Demo v2", "자동"),
+                          new SlotSnapshot(2, true, false, WaferState.Processing, "Demo v2", "PM1"),
+                          new SlotSnapshot(3, true, true, WaferState.Unprocessed, "Demo v2", "자동"),
+                          new SlotSnapshot(4, false, false, WaferState.Unprocessed, "", ""))
             };
 
             main.Refresh();
@@ -44,8 +51,9 @@ namespace FabStack.Core.Tests
             Assert.True(main.IsConnected);
             Assert.Equal(OperationState.Running, main.ToolState);
             Assert.Equal("PM1 공정 요청", main.ToolStep);
-            Assert.Equal("Demo v2", main.RecipeText);
-            Assert.Equal("1 / 3", main.ProgressText);
+            Assert.Equal("LOT-T · Demo-Lot v2", main.LotText);
+            Assert.Equal("1 / 3", main.ProgressText);                   // 빈 슬롯은 세지 않는다
+            Assert.Equal("랏 진행 중 1 / 3", main.GuideText);
             Assert.False(main.HasFault);
 
             OverviewViewModel overview = main.Overview;
@@ -58,7 +66,11 @@ namespace FabStack.Core.Tests
             Assert.Equal(VacuumLevel.Atmosphere, overview.LoadLock.Vacuum);
             Assert.Equal(new[] { ValveState.Opened, ValveState.Closed }, overview.Chambers[0].GasValves.Select(valve => valve.State));
             Assert.Equal(new[] { "LL", "TM", "PM1", "PM2" }, overview.Modules.Select(module => module.Name));
-            Assert.Equal("카세트 2매 · 완료 1 / 3", overview.CassetteSummary);
+            Assert.Equal("완료 1 / 3 · 안에 2매", overview.CassetteSummary);
+            Assert.Equal("LOT-T", overview.LotId);
+            Assert.Equal("진행 중", overview.LotStateText);
+            Assert.True(overview.HasCassette);
+            Assert.False(overview.LoadLock.HasWafer);                   // LL에는 낱장 웨이퍼가 아니라 카세트가 있다
             Assert.Equal(new[] { "PM1", "PM2" }, overview.Chambers.Select(chamber => chamber.Name));
             Assert.Equal("W2", overview.Chambers[0].WaferText);
             Assert.Equal("180 ℃", overview.Chambers[0].TemperatureText);
@@ -66,8 +78,10 @@ namespace FabStack.Core.Tests
             Assert.Equal("고진공", overview.Transfer.VacuumText);
             Assert.Equal("대기", overview.LoadLock.VacuumText);
             Assert.Equal(ValveState.Closed, overview.Chambers[0].VacGate.State);
-            Assert.Equal(new[] { 3, 2, 1 }, overview.Slots.Select(slot => slot.Number));       // 위 칸이 높은 번호
+            Assert.Equal(new[] { 4, 3, 2, 1 }, overview.Slots.Select(slot => slot.Number));    // 위 칸이 높은 번호
             Assert.False(overview.Slots.Single(slot => slot.Number == 2).IsPresent);
+            Assert.False(overview.Slots.Single(slot => slot.Number == 4).HasWafer);
+            Assert.Equal("슬롯 2 · Demo v2 · PM1 · 공정 중", overview.Slots.Single(slot => slot.Number == 2).Detail);
         }
 
         [Fact]
@@ -86,7 +100,7 @@ namespace FabStack.Core.Tests
 
             session.Snapshot = Sample() with { Connected = false };
             main.Refresh();
-            Assert.Equal(new[] { nameof(MainViewModel.IsConnected) }, changed);
+            Assert.Equal(new[] { nameof(MainViewModel.IsConnected), nameof(MainViewModel.GuideText) }, changed);   // 바뀐 것만
         }
 
         [Fact]
@@ -99,7 +113,7 @@ namespace FabStack.Core.Tests
             int raised = 0;
             main.HomeCommand.CanExecuteChanged += (_, _) => raised++;
 
-            session.Snapshot = Sample() with { Tool = new ToolSnapshot(OperationState.Aborted, null, null, true, false, false) };
+            session.Snapshot = Sample() with { Tool = new ToolSnapshot(OperationState.Aborted, null, null, true, false, false, "") };
             main.Refresh();
             main.Refresh();
             Assert.True(main.HomeCommand.CanExecute(null));
@@ -231,6 +245,201 @@ namespace FabStack.Core.Tests
             Assert.Equal("LL", robot.Facing);                           // 홈 동작은 홈 방향으로
         }
 
+        // 랏 조작: 버튼은 장비가 알려 준 가능 여부를 따르고, 시작은 고른 Lot 레시피 이름을 보낸다
+        [Fact]
+        public void LotCommands_FollowSnapshot_AndStartSendsSelectedRecipe()
+        {
+            Assert.Equal(new[] { "Demo-Lot" }, main.LotRecipeNames);
+            Assert.Equal("Demo-Lot", main.SelectedLotRecipe);           // 처음에는 첫 번째가 골라져 있다
+
+            ClusterSnapshot idle = Sample() with { Tool = new ToolSnapshot(OperationState.Idle, "랏 투입 대기", null, false, false, true, "") };
+
+            session.Snapshot = idle with { Lot = Lot(LotState.None) with { CanLoad = true } };
+            main.Refresh();
+            Assert.Equal("없음", main.LotText);
+            Assert.Equal("카세트를 넣고 [투입]", main.GuideText);
+            Assert.True(main.LoadLotCommand.CanExecute(null));
+            Assert.False(main.StartLotCommand.CanExecute(null));
+            Assert.False(main.UnloadLotCommand.CanExecute(null));
+            main.LoadLotCommand.Execute(null);
+
+            session.Snapshot = idle with { Lot = Lot(LotState.Loaded) with { CanStart = true, LoadBlocked = "카세트가 이미 있음" } };
+            main.Refresh();
+            Assert.Equal("Lot 레시피를 고르고 [시작]", main.GuideText);
+            Assert.Equal("카세트가 이미 있음", main.LoadBlocked);
+            Assert.False(main.LoadLotCommand.CanExecute(null));
+            Assert.True(main.StartLotCommand.CanExecute(null));
+
+            main.SelectedLotRecipe = null;
+            Assert.False(main.StartLotCommand.CanExecute(null));        // 레시피를 고르지 않으면 시작할 수 없다
+            main.SelectedLotRecipe = "Demo-Lot";
+            main.StartLotCommand.Execute(null);
+
+            session.Snapshot = idle with { Lot = Lot(LotState.Completed) with { CanUnload = true } };
+            main.Refresh();
+            Assert.Equal("랏 완료. 카세트를 꺼내고 [배출]", main.GuideText);
+            main.UnloadLotCommand.Execute(null);
+
+            Assert.Equal(new[] { "Load", "Start Demo-Lot", "Unload" }, session.LotCommands);
+        }
+
+        [Fact]
+        public void Guide_FollowsStartupSequence()
+        {
+            ClusterSnapshot With(OperationState state, bool canRun = false, string runBlocked = "") =>
+                Sample() with { Tool = new ToolSnapshot(state, null, null, false, canRun, false, runBlocked) };
+
+            session.Snapshot = Sample() with { Connected = false };
+            main.Refresh();
+            Assert.Equal("장비 연결을 기다리는 중", main.GuideText);
+
+            session.Snapshot = With(OperationState.Aborted);
+            main.Refresh();
+            Assert.Equal("Home을 누르세요", main.GuideText);
+
+            session.Snapshot = With(OperationState.Homed, canRun: true);
+            main.Refresh();
+            Assert.Equal("Run을 누르면 자동 운전을 시작합니다", main.GuideText);
+
+            session.Snapshot = With(OperationState.Homed, runBlocked: "TM.Robot 암에 웨이퍼 있음");
+            main.Refresh();
+            Assert.Equal("Run 불가: TM.Robot 암에 웨이퍼 있음", main.GuideText);
+            Assert.Equal("TM.Robot 암에 웨이퍼 있음", main.RunBlocked);
+
+            session.Snapshot = Sample(manual: true);
+            main.Refresh();
+            Assert.StartsWith("Manual 모드", main.GuideText);
+        }
+
+        // Process 레시피: 검증에 걸리면 저장하지 않고, 통과하면 새 버전으로 쌓는다
+        [Fact]
+        public void Recipe_ProcessSave_ValidatesAndAddsVersion()
+        {
+            RecipeViewModel recipe = main.Recipe;
+            main.SelectedTab = 2;                                       // 레시피 탭을 열면 목록을 읽는다
+            Assert.Equal(new[] { "Demo" }, recipe.ProcessNames);
+            Assert.Equal("Demo", recipe.SelectedProcess);
+            Assert.Equal(200, recipe.Temperature);
+            Assert.Equal(new[] { true, false, true }, recipe.Gases.Select(gas => gas.IsOpen));
+            Assert.Equal("저장된 최신 v1", recipe.ProcessVersionText);
+
+            recipe.SaveProcessCommand.Execute(null);
+            Assert.Equal("바뀐 내용이 없습니다 (v1과 같음)", recipe.ProcessMessage);
+            Assert.Single(recipes.GetVersions("Demo"));
+
+            recipe.Temperature = 999;
+            recipe.HoldSeconds = 0;
+            recipe.SaveProcessCommand.Execute(null);
+            Assert.True(recipe.ProcessHasError);
+            Assert.Contains("온도는 0 초과 400 ℃ 이하", recipe.ProcessMessage);
+            Assert.Contains("유지 시간은 0초 초과", recipe.ProcessMessage);
+            Assert.Single(recipes.GetVersions("Demo"));                 // 저장되지 않았다
+
+            recipe.Temperature = 250;
+            recipe.HoldSeconds = 8;
+            recipe.Gases[1].IsOpen = true;
+            recipe.SaveProcessCommand.Execute(null);
+            Assert.False(recipe.ProcessHasError);
+            Assert.StartsWith("저장: Demo v2", recipe.ProcessMessage);
+
+            ProcessRecipe saved = recipes.GetLatest("Demo")!;
+            Assert.Equal((250, TimeSpan.FromSeconds(8), 2), (saved.Temperature, saved.HoldTime, saved.Version));
+            Assert.Equal(new[] { true, true, true }, saved.GasOpen);
+            Assert.Equal(200, recipes.Get("Demo", 1)!.Temperature);     // 지난 버전은 그대로
+            Assert.Equal(2, recipe.ProcessVersions.Count);
+            Assert.StartsWith("v2", recipe.ProcessVersions[0]);         // 최신부터
+
+            // 다른 이름으로 저장하면 새 레시피가 된다
+            recipe.ProcessName = "Hot";
+            recipe.SaveProcessCommand.Execute(null);
+            Assert.Equal(new[] { "Demo", "Hot" }, recipe.ProcessNames);
+            Assert.Equal("Hot", recipe.SelectedProcess);
+            Assert.Equal(1, recipes.GetLatest("Hot")!.Version);
+        }
+
+        // Lot 레시피: 슬롯별 웨이퍼·Process 레시피·챔버를 고쳐 검증하고 저장하면 상단 목록에도 나타난다
+        [Fact]
+        public void Recipe_LotSave_ValidatesSlots_AndUpdatesTopBarList()
+        {
+            RecipeViewModel recipe = main.Recipe;
+            main.SelectedTab = 2;
+            Assert.Equal("Demo-Lot", recipe.SelectedLot);
+            Assert.Equal(new[] { 1, 2, 3, 4, 5 }, recipe.LotSlots.Select(row => row.Number));       // 카세트 슬롯 수만큼
+            Assert.Equal(new[] { true, true, false, false, false }, recipe.LotSlots.Select(row => row.HasWafer));
+            Assert.Equal(new[] { "자동", "PM1", "PM2" }, recipe.ChamberChoices);
+
+            // 새 레시피: 전체 채우기 → 3번은 PM2 지정, 5번은 비움
+            recipe.NewLotCommand.Execute(null);
+            recipe.LotName = "Half";
+            recipe.BulkProcess = "Demo";
+            recipe.FillAllCommand.Execute(null);
+            recipe.LotSlots[2].Chamber = "PM2";
+            recipe.LotSlots[4].HasWafer = false;
+            recipe.LotSlots[3].ProcessRecipe = "Nope";
+
+            recipe.SaveLotCommand.Execute(null);
+            Assert.True(recipe.LotHasError);
+            Assert.Contains("슬롯 4: Process 레시피 'Nope' 없음", recipe.LotMessage);
+            Assert.Null(lotRecipes.GetLatest("Half"));
+
+            recipe.LotSlots[3].ProcessRecipe = "Demo";
+            recipe.CheckLotCommand.Execute(null);
+            Assert.Equal("검증 통과: 웨이퍼 4매", recipe.LotMessage);
+            Assert.Null(lotRecipes.GetLatest("Half"));                  // 검증만 하고 저장은 안 한다
+
+            recipe.SaveLotCommand.Execute(null);
+            LotRecipe saved = lotRecipes.GetLatest("Half")!;
+            Assert.Equal(1, saved.Version);
+            Assert.Equal(new[] { new LotSlot(1, "Demo"), new LotSlot(2, "Demo"), new LotSlot(3, "Demo", "PM2"), new LotSlot(4, "Demo") }, saved.Slots);
+            Assert.Equal("Half", recipe.SelectedLot);
+            Assert.Equal(new[] { "Demo-Lot", "Half" }, main.LotRecipeNames);    // 상단 선택 목록에도 바로 보인다
+            Assert.Equal("Demo-Lot", main.SelectedLotRecipe);                   // 고른 것은 바뀌지 않는다
+
+            recipe.ClearAllCommand.Execute(null);
+            recipe.SaveLotCommand.Execute(null);
+            Assert.Contains("웨이퍼가 있는 슬롯이 없음", recipe.LotMessage);
+            Assert.Equal(1, lotRecipes.GetLatest("Half")!.Version);
+        }
+
+        // 알람·이력: 탭을 열 때 한 번 읽고, 심각도는 읽어 온 것을 걸러 보여 주기만 한다
+        [Fact]
+        public async Task History_LoadsOnOpen_FiltersSeverityWithoutQueryingAgain()
+        {
+            queries.Alarms.Add(new Alarm(Guid.NewGuid(), "RemoteFault.LinkDown", "TCP", AlarmSeverity.Fatal, "장비와 통신 단절", Now.AddMinutes(-5))
+                               { ClearedAt = Now.AddMinutes(-4) });
+            queries.Alarms.Add(new Alarm(Guid.NewGuid(), "ValveFault.OpenTimeout", "PM2.Gate", AlarmSeverity.Alarm, "응답 없음", Now.AddMinutes(-2)));
+            queries.Lots.Add(new LotRecord("LOT-1", "Demo-Lot", 1, 10, 9, Now.AddMinutes(-30), Now.AddMinutes(-10), LotResult.Aborted));
+            queries.Wafers.Add(new WaferHistoryEntry("LOT-1", 3, "PM1", Now.AddMinutes(-20), Now.AddMinutes(-19), WaferResult.Processed,
+                                                     TestLots.Process("Demo", holdSeconds: 5, version: 2)));
+
+            HistoryViewModel history = main.History;
+            await history.LoadAsync();
+
+            Assert.Equal(1, queries.Calls);
+            Assert.Equal(new[] { "TCP", "PM2.Gate" }, history.Alarms.Select(row => row.Source));
+            Assert.Equal("활성", history.Alarms[1].Cleared);
+            LotHistoryRow lot = Assert.Single(history.Lots);
+            Assert.Equal(("LOT-1", "Demo-Lot v1", "9 / 10", "중단"), (lot.LotId, lot.Recipe, lot.Wafers, lot.ResultText));
+            WaferHistoryRow wafer = Assert.Single(history.Wafers);
+            Assert.Equal(("W3", "PM1", "Demo v2", "200 ℃ · 가스 O-O · 5초", "완료"),
+                         (wafer.Wafer, wafer.Chamber, wafer.Recipe, wafer.Condition, wafer.ResultText));
+            Assert.Contains("알람 2건, 랏 1건, 웨이퍼 1건", history.StatusText);
+            Assert.False(history.IsLoading);
+
+            history.SelectedSeverity = "Fatal";
+            Assert.Equal("TCP", Assert.Single(history.Alarms).Source);
+            Assert.Equal(1, queries.Calls);                             // 다시 조회하지 않았다
+
+            history.SelectedSeverity = HistoryViewModel.AllSeverities;
+            Assert.Equal(2, history.Alarms.Count);
+        }
+
+        private static LotSnapshot Lot(LotState state, params SlotSnapshot[] slots) =>
+            new LotSnapshot(state, state == LotState.None ? "" : "LOT-T",
+                            state is LotState.Running or LotState.Completed ? "Demo-Lot" : "", state is LotState.Running or LotState.Completed ? 2 : 0,
+                            slots.Length > 0 ? slots : new[] { new SlotSnapshot(1, false, false, WaferState.Unprocessed, "", "") },
+                            CanLoad: false, LoadBlocked: "", CanStart: false, StartBlocked: "", CanUnload: false, UnloadBlocked: "");
+
         // 장비 한 벌의 스냅샷. manual이면 Manual 모드이고 인터락에 걸린 조작만 막혀 있다
         private static ClusterSnapshot Sample(bool manual = false)
         {
@@ -266,11 +475,8 @@ namespace FabStack.Core.Tests
             return new ClusterSnapshot(
                 Connected: true,
                 Mode: manual ? OperationMode.Manual : OperationMode.Auto,
-                Tool: new ToolSnapshot(OperationState.Aborted, null, null, false, false, false),
-                RecipeName: "Demo",
-                RecipeVersion: 2,
-                CassetteId: "CST-T",
-                Slots: new[] { new SlotSnapshot(1, true, WaferState.Unprocessed) },
+                Tool: new ToolSnapshot(OperationState.Aborted, null, null, false, false, false, ""),
+                Lot: Lot(LotState.None),
                 LoadLock: new LoadLockSnapshot(
                     Module("LL", 760, null, Valve("LL.AtmGate"), Valve("LL.VacGate", openInterlock: "TM 진공 아님")),
                     new GateSnapshot("LL.AtmGate", ValveState.Closed, false),
@@ -292,6 +498,8 @@ namespace FabStack.Core.Tests
             public List<ToolCommand> ToolCommands { get; } = new();
             public List<DeviceCommand> DeviceCommands { get; } = new();
             public List<OperationMode> ModeChanges { get; } = new();
+            public List<string> LotCommands { get; } = new();
+            public ToolLayout Layout { get; } = new ToolLayout(5, new[] { new ChamberLayout("PM1", 3), new ChamberLayout("PM2", 3) });
 
             public ClusterSnapshot Read() => Snapshot;
 
@@ -310,6 +518,24 @@ namespace FabStack.Core.Tests
             public CommandResult ChangeMode(OperationMode mode)
             {
                 ModeChanges.Add(mode);
+                return NextResult;
+            }
+
+            public CommandResult LoadLot()
+            {
+                LotCommands.Add("Load");
+                return NextResult;
+            }
+
+            public CommandResult StartLot(string lotRecipe)
+            {
+                LotCommands.Add($"Start {lotRecipe}");
+                return NextResult;
+            }
+
+            public CommandResult UnloadLot()
+            {
+                LotCommands.Add("Unload");
                 return NextResult;
             }
         }

@@ -14,7 +14,8 @@ namespace FabStack.Cluster
         CloseGates = 5      // 게이트 2개 닫기
     }
 
-    // 로드락 모듈. 게이트 2개 + 진공 챔버.
+    // 로드락 모듈. 게이트 2개 + 진공 챔버. 카세트를 통째로 넣는다(랏 단위):
+    // 랏을 시작할 때 한 번 펌핑하고, 랏이 끝날 때 한 번 벤트한다. 그 사이에는 계속 진공이다.
     // Running은 외부 요청을 기다렸다가 한 번에 하나씩 처리한다. 요청은 장비 계층(ClusterTool)이 낸다.
     public sealed class LoadLock : ModuleBase
     {
@@ -33,7 +34,7 @@ namespace FabStack.Cluster
         public bool Busy => request != LoadLockRequest.None;
         public bool PumpDownRequested => request == LoadLockRequest.PumpDown;
         public bool VentRequested => request == LoadLockRequest.Vent;
-        public Wafer? Wafer { get; set; }                      // 안에 있는 웨이퍼. 장비 계층이 이송 완료 시 옮겨 적는다
+        public Cassette? Cassette { get; set; }                // 안에 놓인 카세트. 장비 계층이 랏 투입·배출 때 넣고 뺀다
         #endregion
 
         #region Constructor

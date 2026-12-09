@@ -19,6 +19,8 @@ namespace FabStack.Core.Tests
         private readonly SimCluster sim;
         private readonly ModeSelector mode = new(OperationMode.Auto);
         private readonly ClusterTool tool;
+        private readonly MemoryRecipes recipes = new();
+        private readonly MemoryLotRecipes lotRecipes = new();
         private readonly ClusterSession session;
         #endregion
 
@@ -32,14 +34,14 @@ namespace FabStack.Core.Tests
                                                PumpDownTimeout: TimeSpan.FromSeconds(10), VentTimeout: TimeSpan.FromSeconds(10)),
                 ModuleTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(5)),
                 ToolTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(10)),
-                Recipe: new ProcessRecipe("Test", Temperature: 200, GasOpen: new[] { true, false, true },
-                                          HoldTime: TimeSpan.FromSeconds(1), RampTimeout: TimeSpan.FromSeconds(10), Version: 3),
-                WaferCount: 3,
-                CassetteId: "CST-T");
+                SlotCount: 3);
             tool = ClusterBuilder.Build(sim.Devices, settings, mode, clock, scanCycle);
             AlarmManager alarms = new AlarmManager(new IFaultSource[] { tool }, _ => AlarmSeverity.Alarm, null, clock, scanCycle);
 
-            session = new ClusterSession(tool, mode, alarms, connected: () => true, new DirectInvoker());
+            recipes.SaveNewVersion(TestLots.Process("Test", holdSeconds: 1));
+            lotRecipes.SaveNewVersion(new LotRecipe("Full", new[] { new LotSlot(1, "Test"), new LotSlot(2, "Test", "PM2"), new LotSlot(3, "Test") }));
+            session = new ClusterSession(tool, mode, alarms, connected: () => true, new DirectInvoker(), lotRecipes, recipes,
+                                         now: () => new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
         }
         #endregion
 
@@ -61,6 +63,18 @@ namespace FabStack.Core.Tests
             RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(10));
         }
 
+        // 기동 → LL 문이 열리면 투입 → "Full" 레시피로 시작
+        private void StartLot()
+        {
+            AbortAndWait();
+            Assert.True(session.Execute(ToolCommand.Home).Accepted);
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));
+            Assert.True(session.Execute(ToolCommand.Run).Accepted);
+            RunUntil(() => session.Read().Lot.CanLoad, TimeSpan.FromSeconds(60));
+            Assert.True(session.LoadLot().Accepted);
+            Assert.True(session.StartLot("Full").Accepted);
+        }
+
         private DeviceActionSnapshot ActionOf(string module, string device, DeviceAction action, string? station = null)
         {
             ClusterSnapshot snapshot = session.Read();
@@ -78,11 +92,13 @@ namespace FabStack.Core.Tests
 
             Assert.True(snapshot.Connected);
             Assert.Equal(OperationMode.Auto, snapshot.Mode);
-            Assert.Equal("Test", snapshot.RecipeName);
-            Assert.Equal(3, snapshot.RecipeVersion);
-            Assert.Equal("CST-T", snapshot.CassetteId);
-            Assert.Equal(new[] { 1, 2, 3 }, snapshot.Slots.Select(slot => slot.Number));
-            Assert.All(snapshot.Slots, slot => Assert.True(slot.Present));
+            Assert.Equal(LotState.None, snapshot.Lot.State);            // 카세트가 없어도 슬롯 수만큼 빈 칸이 나온다
+            Assert.Equal("", snapshot.Lot.LotId);
+            Assert.Equal(new[] { 1, 2, 3 }, snapshot.Lot.Slots.Select(slot => slot.Number));
+            Assert.All(snapshot.Lot.Slots, slot => Assert.False(slot.HasWafer));
+            Assert.False(snapshot.Lot.CanLoad);
+            Assert.Equal("LL 대기측 문 닫힘", snapshot.Lot.LoadBlocked);
+            Assert.Equal(new ToolLayout(3, new[] { new ChamberLayout("PM1", 3), new ChamberLayout("PM2", 3) }).Chambers, session.Layout.Chambers);
 
             Assert.Equal(new[] { "LL.AtmGate", "LL.VacGate", "LL.Pump", "LL.PumpValve", "LL.Vent", "LL.Pressure" },
                          snapshot.LoadLock.Module.Devices.Select(device => device.Name));
@@ -183,26 +199,78 @@ namespace FabStack.Core.Tests
             Assert.Equal(150, sim.Heaters["PM1"].Target);
         }
 
+        // 랏 조작: 거부되면 이유가 메시지에 나오고, 시작하면 그때의 레시피 버전이 랏에 고정된다
         [Fact]
-        public void WaferInTransfer_ShownOnRobot_NotAtSource()
+        public void LotCommands_RejectWithReason_AndFreezeRecipeVersionsAtStart()
         {
             AbortAndWait();
+            CommandResult early = session.LoadLot();
+            Assert.False(early.Accepted);
+            Assert.Equal("랏 투입 거부: LL 대기측 문 닫힘", early.Message);
+
             Assert.True(session.Execute(ToolCommand.Home).Accepted);
             RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));
             Assert.True(session.Execute(ToolCommand.Run).Accepted);
+            RunUntil(() => session.Read().Lot.CanLoad, TimeSpan.FromSeconds(60));
 
-            // 첫 웨이퍼가 LL에 들어온 시점: LL에 그린다
-            RunUntil(() => tool.LoadLock.Wafer is not null, TimeSpan.FromSeconds(60));
-            ClusterSnapshot atLoadLock = session.Read();
-            Assert.Equal(1, atLoadLock.LoadLock.Module.WaferId);
-            Assert.False(atLoadLock.Slots[0].Present);
+            Assert.Equal("랏 시작 거부: 투입된 카세트 없음", session.StartLot("Full").Message);
+            Assert.Equal("랏 투입: LOT-20260102-030405", session.LoadLot().Message.Replace(
+                $"{new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero).ToLocalTime():yyyyMMdd-HHmmss}", "20260102-030405"));
 
-            // 로봇이 집은 시점: 장부는 아직 LL이지만 화면에는 로봇 위에 그린다
+            ClusterSnapshot loaded = session.Read();
+            Assert.Equal(LotState.Loaded, loaded.Lot.State);
+            Assert.True(loaded.Lot.CanStart);
+            Assert.All(loaded.Lot.Slots, slot => Assert.False(slot.HasWafer));      // 시작 전에는 안에 든 웨이퍼를 모른다
+
+            Assert.Equal("랏 시작 거부: Lot 레시피를 고르지 않음", session.StartLot("").Message);
+            Assert.Equal("랏 시작 거부: Lot 레시피 'Nope' 없음", session.StartLot("Nope").Message);
+
+            // Process 레시피가 지워진 것처럼 없는 이름을 가리키는 Lot 레시피
+            lotRecipes.SaveNewVersion(new LotRecipe("Broken", new[] { new LotSlot(1, "Missing"), new LotSlot(9, "Test") }));
+            CommandResult broken = session.StartLot("Broken");
+            Assert.False(broken.Accepted);
+            Assert.Contains("슬롯 1: Process 레시피 'Missing' 없음", broken.Message);
+            Assert.Contains("슬롯 9: 카세트는 3칸", broken.Message);
+            Assert.Equal(LotState.Loaded, session.Read().Lot.State);
+
+            CommandResult started = session.StartLot("Full");
+            Assert.True(started.Accepted);
+            Assert.Equal("랏 시작: Full v1, 웨이퍼 3매", started.Message);
+
+            // 시작한 뒤 레시피를 고쳐도 이 랏은 시작할 때의 버전으로 돈다
+            recipes.SaveNewVersion(TestLots.Process("Test", holdSeconds: 9));
+            ClusterSnapshot running = session.Read();
+            Assert.Equal(("Full", 1), (running.Lot.RecipeName, running.Lot.RecipeVersion));
+            Assert.Equal(new[] { "Test v1", "Test v1", "Test v1" }, running.Lot.Slots.Select(slot => slot.Recipe));
+            Assert.Equal(new[] { "자동", "PM2", "자동" }, running.Lot.Slots.Select(slot => slot.Chamber));
+            Assert.False(running.Lot.CanUnload);
+
+            RunUntil(() => session.Read().Lot.State == LotState.Completed, TimeSpan.FromSeconds(300));
+            Assert.All(tool.Cassette!.Wafers, wafer => Assert.Equal(1, wafer.Recipe.Version));
+            Assert.Equal("PM2", tool.Cassette.Wafers[1].ProcessedBy);
+
+            Assert.StartsWith("랏 배출: LOT-", session.UnloadLot().Message);
+            Assert.Equal(LotState.None, session.Read().Lot.State);
+        }
+
+        [Fact]
+        public void WaferInTransfer_ShownOnRobot_NotAtSource()
+        {
+            StartLot();
+
+            // 시작 직후: 웨이퍼는 전부 LL 안 카세트 슬롯에 있다
+            ClusterSnapshot atStart = session.Read();
+            Assert.All(atStart.Lot.Slots, slot => Assert.True(slot.HasWafer && slot.Present));
+            Assert.Null(atStart.LoadLock.Module.WaferId);
+
+            // 로봇이 집은 시점: 장부는 아직 슬롯이지만 화면에는 로봇 위에 그린다
             RunUntil(() => sim.Robot.HasWafer, TimeSpan.FromSeconds(60));
             ClusterSnapshot onRobot = session.Read();
             Assert.True(onRobot.Transfer.RobotHasWafer);
             Assert.Equal(1, onRobot.Transfer.Module.WaferId);
-            Assert.Null(onRobot.LoadLock.Module.WaferId);
+            Assert.False(onRobot.Lot.Slots[0].Present);
+            Assert.True(onRobot.Lot.Slots[0].HasWafer);
+            Assert.True(onRobot.Lot.Slots[1].Present);
 
             // PM에 내려놓고 공정 시작
             RunUntil(() => tool.ProcessChambers[0].Wafer?.State == WaferState.Processing, TimeSpan.FromSeconds(60));
@@ -210,28 +278,25 @@ namespace FabStack.Core.Tests
             Assert.Equal(1, inChamber.Chambers[0].Module.WaferId);
             Assert.Equal(WaferState.Processing, inChamber.Chambers[0].Module.WaferState);
             Assert.Null(inChamber.Transfer.Module.WaferId);
+            Assert.False(inChamber.Lot.Slots[0].Present);
         }
 
-        // 전체 사이클을 스캔 하나씩 돌리면서 매 스캔 스냅샷을 읽는다.
+        // 랏 하나를 스캔 하나씩 돌리면서 매 스캔 스냅샷을 읽는다.
         // 화면은 스캔 사이 아무 때나 읽으므로, 어느 스캔에서 읽어도 웨이퍼는 한 군데에만 보여야 하고
-        // 지나온 자리로 되돌아가 보이면 안 된다(카세트 → LL → 로봇 → PM → 로봇 → LL → 카세트)
+        // 지나온 자리로 되돌아가 보이면 안 된다(카세트 슬롯 → 로봇 → PM → 로봇 → 카세트 슬롯)
         [Fact]
         public void EveryScan_WaferShownInOnePlace_AndNeverJumpsBack()
         {
-            AbortAndWait();
-            Assert.True(session.Execute(ToolCommand.Home).Accepted);
-            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));
-            Assert.True(session.Execute(ToolCommand.Run).Accepted);
+            StartLot();
 
             Dictionary<int, List<string>> paths = new() { [1] = new(), [2] = new(), [3] = new() };
-            for (int scan = 0; scan < 60000 && !(tool.Cassette.IsComplete && tool.State == OperationState.Idle); scan++)
+            for (int scan = 0; scan < 60000 && tool.LotState != LotState.Completed; scan++)
             {
                 scanCycle.RunScans(Scan);
                 ClusterSnapshot snapshot = session.Read();
 
                 List<(int Wafer, string Place)> shown = new();
-                shown.AddRange(snapshot.Slots.Where(slot => slot.Present).Select(slot => (slot.Number, "CST")));
-                if (snapshot.LoadLock.Module.WaferId is int inLoadLock) shown.Add((inLoadLock, "LL"));
+                shown.AddRange(snapshot.Lot.Slots.Where(slot => slot.Present).Select(slot => (slot.Number, "CST")));
                 if (snapshot.Transfer.Module.WaferId is int onRobot) shown.Add((onRobot, "Robot"));
                 foreach (ProcessChamberSnapshot chamber in snapshot.Chambers)
                     if (chamber.Module.WaferId is int inChamber) shown.Add((inChamber, "PM"));
@@ -243,9 +308,9 @@ namespace FabStack.Core.Tests
                     if (paths[wafer].LastOrDefault() != place) paths[wafer].Add(place);
             }
 
-            Assert.True(tool.Cassette.IsComplete);
+            Assert.Equal(LotState.Completed, tool.LotState);
             Assert.All(paths.Values, path =>
-                Assert.Equal(new[] { "CST", "LL", "Robot", "PM", "Robot", "LL", "CST" }, path));
+                Assert.Equal(new[] { "CST", "Robot", "PM", "Robot", "CST" }, path));
         }
         #endregion
 

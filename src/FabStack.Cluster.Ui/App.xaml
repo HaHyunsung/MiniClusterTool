@@ -5,6 +5,7 @@
     <Application.Resources>
         <converters:StatusBrushConverter x:Key="StatusBrush" />
         <converters:EmptyToCollapsedConverter x:Key="EmptyToCollapsed" />
+        <converters:EmptyToFalseConverter x:Key="EmptyToFalse" />
         <converters:StationAngleConverter x:Key="StationAngle" />
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
 
@@ -14,6 +15,44 @@
         <SolidColorBrush x:Key="LineBrush" Color="#BCCCDC" />
         <SolidColorBrush x:Key="SubtleBrush" Color="#627D98" />
         <SolidColorBrush x:Key="FaultBrush" Color="#D64545" />
+
+        <!-- 장비 모식도(Controls의 UserControl들)가 같이 쓰는 색. 색은 상태를 알리는 데만 쓰고 몸체는 무채색이다 -->
+        <SolidColorBrush x:Key="InkBrush" Color="#102A43" />
+        <SolidColorBrush x:Key="DimInkBrush" Color="#627D98" />
+        <SolidColorBrush x:Key="OutlineBrush" Color="#102A43" />
+        <SolidColorBrush x:Key="BodyBrush" Color="#E9EEF3" />
+        <SolidColorBrush x:Key="TransferBodyBrush" Color="#DCE4EC" />
+        <SolidColorBrush x:Key="StageBrush" Color="#CBD2D9" />
+        <SolidColorBrush x:Key="StageLineBrush" Color="#9AA5B1" />
+        <SolidColorBrush x:Key="HousingBrush" Color="#3E4C59" />
+        <SolidColorBrush x:Key="PipeBrush" Color="#9AA5B1" />
+        <SolidColorBrush x:Key="RobotLinkBrush" Color="#486581" />
+        <SolidColorBrush x:Key="RobotJointBrush" Color="#243B53" />
+        <SolidColorBrush x:Key="RobotHandBrush" Color="#829AB1" />
+
+        <!-- 모식도 글자 크기는 네 가지만 쓴다: 이름 13, 값 12, 항목 이름 10.5, 작은 이름표 10 -->
+        <Style x:Key="TagName" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style x:Key="TagValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style x:Key="TagLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{StaticResource DimInkBrush}" />
+        </Style>
+        <Style x:Key="SmallLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="{StaticResource DimInkBrush}" />
+        </Style>
+        <Style x:Key="Pipe" TargetType="Line">
+            <Setter Property="Stroke" Value="{StaticResource PipeBrush}" />
+            <Setter Property="StrokeThickness" Value="3" />
+        </Style>
 
         <!-- 상태를 색 바탕에 흰 글자로 보여 주는 작은 표지 -->
         <Style x:Key="Badge" TargetType="Border">

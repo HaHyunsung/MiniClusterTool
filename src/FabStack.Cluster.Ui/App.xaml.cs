@@ -2,6 +2,7 @@
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using FabStack.Cluster;
 using FabStack.Cluster.App;
 using FabStack.Cluster.App.ViewModels;
 using FabStack.Cluster.Infrastructure;
@@ -43,10 +44,15 @@ namespace FabStack.Cluster.Ui
             // 1. DI 컨테이너에 만드는 방법을 등록한다. 실제 생성은 처음 꺼낼 때 의존 순서대로 일어난다
             ServiceCollection collection = new ServiceCollection();
             collection.AddSingleton(_ => new ClusterRuntime(new RuntimeOptions()));
+            // 저장소와 이력 조회는 인터페이스로 내놓는다. 화면 계층(App)은 DB가 SQLite인지 모른다
+            collection.AddSingleton<IRecipeRepository>(provider => provider.GetRequiredService<ClusterRuntime>().Recipes);
+            collection.AddSingleton<ILotRecipeRepository>(provider => provider.GetRequiredService<ClusterRuntime>().LotRecipes);
+            collection.AddSingleton<IHistoryQueries>(provider => provider.GetRequiredService<ClusterRuntime>().Queries);
             collection.AddSingleton<IClusterSession>(provider =>
             {
                 ClusterRuntime built = provider.GetRequiredService<ClusterRuntime>();
-                return new ClusterSession(built.Tool, built.Mode, built.Alarms, () => built.Equipment.Connected, built.ScanCycle);
+                return new ClusterSession(built.Tool, built.Mode, built.Alarms, () => built.Equipment.Connected, built.ScanCycle,
+                                          built.LotRecipes, built.Recipes);
             });
             collection.AddClusterViewModels();
             collection.AddSingleton<MainWindow>();
@@ -57,8 +63,8 @@ namespace FabStack.Cluster.Ui
             MainViewModel viewModel = services.GetRequiredService<MainViewModel>();
             runtime.Equipment.EventReceived += message => Log.Warning("장비 이벤트: {Device:l} {Text:l}", message.Device, message.Text);
             runtime.Start();
-            Log.Information("제어기(WPF) 시작. {Host:l}:{Port} 접속 시도, 레시피 {Name:l} v{Version}",
-                            runtime.Options.Host, runtime.Options.Port, runtime.Recipe.Name, runtime.Recipe.Version);
+            Log.Information("제어기(WPF) 시작. {Host:l}:{Port} 접속 시도, DB {Path:l}",
+                            runtime.Options.Host, runtime.Options.Port, runtime.Database.Path);
 
             // 3. 화면 갱신: 스캔(10ms)과 상관없이 100ms마다 스냅샷을 읽어 ViewModel에 넣는다.
             //    DispatcherTimer는 UI 스레드에서 돌기 때문에 ViewModel 속성을 그대로 바꿔도 된다

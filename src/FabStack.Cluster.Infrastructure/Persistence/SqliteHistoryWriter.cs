@@ -8,9 +8,9 @@ using Microsoft.Data.Sqlite;
 
 namespace FabStack.Cluster.Infrastructure
 {
-    // 알람과 처리 이력을 DB에 쓴다. 스캔 스레드는 큐에 넣기만 하고, 쓰기는 별도 작업이 한다.
+    // 알람, 웨이퍼 처리 이력, 랏 이력을 DB에 쓴다. 스캔 스레드는 큐에 넣기만 하고, 쓰기는 별도 작업이 한다.
     // 쌓인 만큼 모아 트랜잭션 하나로 쓴다.
-    public sealed class SqliteHistoryWriter : IAlarmLog, IWaferHistoryLog, IAsyncDisposable
+    public sealed class SqliteHistoryWriter : IAlarmLog, IProcessHistoryLog, IAsyncDisposable
     {
         #region Fields
         private readonly SqliteDatabase database;
@@ -68,19 +68,39 @@ namespace FabStack.Cluster.Infrastructure
 
         // 레시피는 이름과 버전으로 찾아 버전 행을 참조한다. 저장되지 않은 레시피면 참조는 NULL
         public void Record(WaferProcessRecord record) => Enqueue((connection, transaction) => connection.Execute("""
-            INSERT INTO WaferHistory (CassetteId, WaferId, RecipeVersionId, Chamber, StartedAt, EndedAt, Result)
-            VALUES (@CassetteId, @WaferId,
+            INSERT INTO WaferHistory (LotId, WaferId, RecipeVersionId, Chamber, StartedAt, EndedAt, Result)
+            VALUES (@LotId, @WaferId,
                     (SELECT rv.Id FROM RecipeVersion rv JOIN Recipe r ON r.Id = rv.RecipeId
                      WHERE r.Name = @RecipeName AND rv.Version = @RecipeVersion),
                     @Chamber, @StartedAt, @EndedAt, @Result);
             """,
             new
             {
-                record.CassetteId,
+                record.LotId,
                 record.WaferId,
                 record.RecipeName,
                 record.RecipeVersion,
                 record.Chamber,
+                StartedAt = SqliteDatabase.ToMs(record.StartedAt),
+                EndedAt = SqliteDatabase.ToMs(record.EndedAt),
+                Result = record.Result.ToString()
+            },
+            transaction));
+
+        public void Record(LotRecord record) => Enqueue((connection, transaction) => connection.Execute("""
+            INSERT INTO LotHistory (LotId, LotRecipeVersionId, WaferCount, ProcessedCount, StartedAt, EndedAt, Result)
+            VALUES (@LotId,
+                    (SELECT lv.Id FROM LotRecipeVersion lv JOIN LotRecipe l ON l.Id = lv.LotRecipeId
+                     WHERE l.Name = @RecipeName AND lv.Version = @RecipeVersion),
+                    @WaferCount, @ProcessedCount, @StartedAt, @EndedAt, @Result);
+            """,
+            new
+            {
+                record.LotId,
+                record.RecipeName,
+                record.RecipeVersion,
+                record.WaferCount,
+                record.ProcessedCount,
                 StartedAt = SqliteDatabase.ToMs(record.StartedAt),
                 EndedAt = SqliteDatabase.ToMs(record.EndedAt),
                 Result = record.Result.ToString()

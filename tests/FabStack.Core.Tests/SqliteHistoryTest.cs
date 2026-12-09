@@ -18,6 +18,7 @@ namespace FabStack.Core.Tests
         private readonly FakeClock clock = new();
         private readonly SqliteDatabase database;
         private readonly SqliteRecipeRepository recipes;
+        private readonly SqliteLotRecipeRepository lotRecipes;
         private readonly SqliteHistoryQueries queries;
         #endregion
 
@@ -27,6 +28,7 @@ namespace FabStack.Core.Tests
             database = new SqliteDatabase(path);
             database.Initialize(clock.Now, Retention);
             recipes = new SqliteRecipeRepository(database, clock);
+            lotRecipes = new SqliteLotRecipeRepository(database, clock);
             queries = new SqliteHistoryQueries(database, recipes);
         }
         #endregion
@@ -43,7 +45,7 @@ namespace FabStack.Core.Tests
                               HoldTime: TimeSpan.FromSeconds(30), RampTimeout: TimeSpan.FromSeconds(60));
 
         private WaferProcessRecord WaferRecord(int waferId, ProcessRecipe recipe, DateTimeOffset startedAt) =>
-            new WaferProcessRecord("CST-1", waferId, recipe.Name, recipe.Version, "PM1",
+            new WaferProcessRecord("LOT-1", waferId, recipe.Name, recipe.Version, "PM1",
                                    startedAt, startedAt + TimeSpan.FromSeconds(40), WaferResult.Processed);
 
         [Fact]
@@ -70,6 +72,115 @@ namespace FabStack.Core.Tests
 
             Assert.Equal(new[] { 1, 2 }, recipes.GetVersions("Ox").Select(r => r.Version));
             Assert.Null(recipes.GetLatest("없는 레시피"));
+
+            recipes.SaveNewVersion(Recipe(200) with { Name = "Anneal" });
+            Assert.Equal(new[] { "Anneal", "Ox" }, recipes.GetNames());         // 이름 순
+        }
+
+        // Lot 레시피: 웨이퍼가 든 슬롯만 저장하고, 버전은 추가만 한다
+        [Fact]
+        public void LotRecipe_SaveNewVersion_KeepsSlots_OldVersionUnchanged()
+        {
+            recipes.SaveNewVersion(Recipe(200));
+            recipes.SaveNewVersion(Recipe(250) with { Name = "Anneal" });
+
+            LotRecipe v1 = lotRecipes.SaveNewVersion(new LotRecipe("Half", new[]
+            {
+                new LotSlot(1, "Ox"), new LotSlot(2, "Ox", "PM1"), new LotSlot(5, "Anneal", "PM2")
+            }));
+            LotRecipe v2 = lotRecipes.SaveNewVersion(new LotRecipe("Half", new[] { new LotSlot(3, "Anneal") }));
+
+            Assert.Equal((1, 2), (v1.Version, v2.Version));
+            Assert.Equal(new[] { new LotSlot(1, "Ox"), new LotSlot(2, "Ox", "PM1"), new LotSlot(5, "Anneal", "PM2") },
+                         lotRecipes.Get("Half", 1)!.Slots);
+            Assert.Equal(new[] { new LotSlot(3, "Anneal") }, lotRecipes.GetLatest("Half")!.Slots);
+            Assert.Equal(new[] { 1, 2 }, lotRecipes.GetVersions("Half").Select(r => r.Version));
+            Assert.Equal(new[] { "Half" }, lotRecipes.GetNames());
+            Assert.Null(lotRecipes.GetLatest("없는 레시피"));
+
+            // 저장되지 않은 Process 레시피를 가리키면 저장하지 않는다(버전도 늘지 않는다)
+            Assert.ThrowsAny<Exception>(() => lotRecipes.SaveNewVersion(new LotRecipe("Half", new[] { new LotSlot(1, "Nope") })));
+            Assert.Equal(2, lotRecipes.GetLatest("Half")!.Version);
+        }
+
+        [Fact]
+        public async Task LotHistory_KeepsRecipeVersionUsed_AndWafersQueriedByPeriod()
+        {
+            ProcessRecipe process = recipes.SaveNewVersion(Recipe(200));
+            LotRecipe lot = lotRecipes.SaveNewVersion(new LotRecipe("Full", new[] { new LotSlot(1, "Ox"), new LotSlot(2, "Ox") }));
+            DateTimeOffset start = clock.Now;
+
+            await using (SqliteHistoryWriter writer = new SqliteHistoryWriter(database))
+            {
+                writer.Start();
+                writer.Record(WaferRecord(1, process, start));
+                writer.Record(WaferRecord(2, process, start + TimeSpan.FromMinutes(1)));
+                writer.Record(new LotRecord("LOT-1", lot.Name, lot.Version, WaferCount: 2, ProcessedCount: 2,
+                                            start, start + TimeSpan.FromMinutes(2), LotResult.Completed));
+                writer.Record(new LotRecord("LOT-2", "저장 안 된 레시피", 1, WaferCount: 3, ProcessedCount: 1,
+                                            start + TimeSpan.FromMinutes(5), start + TimeSpan.FromMinutes(6), LotResult.Aborted));
+                await writer.StopAsync();
+                Assert.Null(writer.LastError);
+            }
+
+            lotRecipes.SaveNewVersion(new LotRecipe("Full", new[] { new LotSlot(1, "Ox") }));   // 랏 뒤에 레시피 변경
+
+            var lots = queries.GetLots(start - TimeSpan.FromMinutes(1), start + TimeSpan.FromHours(1));
+            Assert.Equal(new[] { "LOT-2", "LOT-1" }, lots.Select(record => record.LotId));      // 최근 것부터
+            Assert.Equal(("Full", 1, 2, 2, LotResult.Completed),
+                         (lots[1].RecipeName, lots[1].RecipeVersion, lots[1].WaferCount, lots[1].ProcessedCount, lots[1].Result));
+            Assert.Equal(("", 0, LotResult.Aborted), (lots[0].RecipeName, lots[0].RecipeVersion, lots[0].Result));
+            Assert.Empty(queries.GetLots(start + TimeSpan.FromHours(1), start + TimeSpan.FromHours(2)));
+
+            var wafers = queries.GetWafers(start + TimeSpan.FromSeconds(30), start + TimeSpan.FromHours(1));
+            WaferHistoryEntry second = Assert.Single(wafers);                                   // 기간에 든 것만
+            Assert.Equal(("LOT-1", 2), (second.LotId, second.WaferId));
+            Assert.Equal(200, second.Recipe!.Temperature);
+        }
+
+        // 랏 단위로 바꾸기 전(1판)에 만든 DB 파일을 열어도 이력이 그대로 남고 새 표가 생긴다
+        [Fact]
+        public void Initialize_UpgradesOlderDatabase_KeepingHistory()
+        {
+            string oldPath = Path.Combine(Path.GetTempPath(), $"fabstack-test-old-{Guid.NewGuid():N}.db");
+            try
+            {
+                SqliteDatabase old = new SqliteDatabase(oldPath);
+                using (var connection = old.Open())
+                {
+                    using var command = connection.CreateCommand();
+                    command.CommandText = """
+                        CREATE TABLE Recipe (Id INTEGER PRIMARY KEY, Name TEXT NOT NULL UNIQUE);
+                        CREATE TABLE RecipeVersion (Id INTEGER PRIMARY KEY, RecipeId INTEGER NOT NULL REFERENCES Recipe(Id), Version INTEGER NOT NULL,
+                            Temperature REAL NOT NULL, HoldTimeMs INTEGER NOT NULL, RampTimeoutMs INTEGER NOT NULL, CreatedAt INTEGER NOT NULL,
+                            UNIQUE (RecipeId, Version));
+                        CREATE TABLE WaferHistory (Id INTEGER PRIMARY KEY, CassetteId TEXT NOT NULL, WaferId INTEGER NOT NULL,
+                            RecipeVersionId INTEGER REFERENCES RecipeVersion(Id), Chamber TEXT NOT NULL,
+                            StartedAt INTEGER NOT NULL, EndedAt INTEGER NOT NULL, Result TEXT NOT NULL);
+                        CREATE INDEX IX_WaferHistory_Wafer ON WaferHistory (CassetteId, WaferId);
+                        INSERT INTO WaferHistory (CassetteId, WaferId, Chamber, StartedAt, EndedAt, Result)
+                        VALUES ('CST-OLD', 7, 'PM2', @at, @at, 'Processed');
+                        """;
+                    command.Parameters.AddWithValue("@at", SqliteDatabase.ToMs(clock.Now));
+                    command.ExecuteNonQuery();
+                }
+
+                old.Initialize(clock.Now, Retention);
+                old.Initialize(clock.Now, Retention);                   // 두 번째 기동에는 더 바꿀 것이 없다
+
+                SqliteRecipeRepository oldRecipes = new SqliteRecipeRepository(old, clock);
+                WaferHistoryEntry kept = Assert.Single(new SqliteHistoryQueries(old, oldRecipes).GetRecentWafers(10));
+                Assert.Equal(("CST-OLD", 7, "PM2"), (kept.LotId, kept.WaferId, kept.Chamber));
+
+                oldRecipes.SaveNewVersion(Recipe(200));
+                SqliteLotRecipeRepository oldLots = new SqliteLotRecipeRepository(old, clock);
+                Assert.Equal(1, oldLots.SaveNewVersion(new LotRecipe("Full", new[] { new LotSlot(1, "Ox") })).Version);
+            }
+            finally
+            {
+                foreach (string file in new[] { oldPath, oldPath + "-wal", oldPath + "-shm" })
+                    if (File.Exists(file)) File.Delete(file);
+            }
         }
 
         [Fact]

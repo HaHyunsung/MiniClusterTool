@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace FabStack.Cluster.Infrastructure
 {
-    // 레시피 저장소. 새 버전은 INSERT만 하고 기존 버전 행은 건드리지 않는다
+    // Process 레시피 저장소. 새 버전은 INSERT만 하고 기존 버전 행은 건드리지 않는다
     public sealed class SqliteRecipeRepository : IRecipeRepository
     {
         #region Fields
@@ -30,6 +30,12 @@ namespace FabStack.Cluster.Infrastructure
         #endregion
 
         #region Methods
+        public IReadOnlyList<string> GetNames()
+        {
+            using SqliteConnection connection = database.Open();
+            return connection.Query<string>("SELECT Name FROM Recipe ORDER BY Name;").ToList();
+        }
+
         public ProcessRecipe? GetLatest(string name)
         {
             using SqliteConnection connection = database.Open();

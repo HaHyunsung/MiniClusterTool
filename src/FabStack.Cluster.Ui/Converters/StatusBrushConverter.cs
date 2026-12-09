@@ -71,8 +71,18 @@ namespace FabStack.Cluster.Ui.Converters
             {
                 WaferState.Processing => Blue,
                 WaferState.Processed => Green,
+                WaferState.Aborted => Red,                  // 공정 중단: 다시 공정하지 않는 웨이퍼
                 _ => Slate
             },
+            LotState lot => lot switch
+            {
+                LotState.Running => Green,
+                LotState.Loaded => Yellow,
+                LotState.Completed => Blue,
+                _ => Gray                                   // 카세트 없음
+            },
+            LotResult result => result == LotResult.Completed ? Green : Red,
+            WaferResult result => result == WaferResult.Processed ? Green : Red,
             AlarmSeverity severity => severity switch
             {
                 AlarmSeverity.Fatal => Red,
@@ -116,6 +126,16 @@ namespace FabStack.Cluster.Ui.Converters
     {
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
             string.IsNullOrEmpty(value as string) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+            throw new NotSupportedException();
+    }
+
+    // 글자가 비어 있으면 false. 막힌 이유가 없을 때 빈 설명 풍선이 뜨지 않게 하는 데 쓴다
+    public sealed class EmptyToFalseConverter : IValueConverter
+    {
+        public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+            !string.IsNullOrEmpty(value as string);
 
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
             throw new NotSupportedException();

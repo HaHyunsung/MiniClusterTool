@@ -23,7 +23,8 @@
         Permissive AccessPermissive(RobotStation station);  // 스테이션별 진입 허용 여부 (게이트 열림 등)
 
         bool Home();                        // Home 명령 - 반환값으로 명령 수용 여부 반환
-        bool Pick(RobotStation station);    // 스테이션에서 웨이퍼를 집는다. 암이 비어 있어야 한다
-        bool Place(RobotStation station);   // 스테이션에 웨이퍼를 놓는다. 암에 웨이퍼가 있어야 한다
+        // slot: 스테이션 안의 자리 번호(1부터). 카세트처럼 여러 장이 놓이는 스테이션에서 쓴다. 한 장짜리 스테이션은 1
+        bool Pick(RobotStation station, int slot = 1);    // 스테이션에서 웨이퍼를 집는다. 암이 비어 있어야 한다
+        bool Place(RobotStation station, int slot = 1);   // 스테이션에 웨이퍼를 놓는다. 암에 웨이퍼가 있어야 한다
     }
 }

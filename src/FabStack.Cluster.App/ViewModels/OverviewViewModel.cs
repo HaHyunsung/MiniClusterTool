@@ -72,7 +72,7 @@ namespace FabStack.Cluster.App.ViewModels
         public GateViewModel PumpValve { get; } = new();
         public GateViewModel VentValve { get; } = new();
 
-        // 안에 놓인 웨이퍼 (LL, PM). 로봇이 들고 있는 웨이퍼는 RobotViewModel이 갖는다
+        // 안에 놓인 웨이퍼 (PM). 로봇이 들고 있는 웨이퍼는 RobotViewModel이 갖는다
         public bool HasWafer { get => hasWafer; private set => SetProperty(ref hasWafer, value); }
         public string WaferText { get => waferText; private set => SetProperty(ref waferText, value); }
         public WaferState WaferState { get => waferState; private set => SetProperty(ref waferState, value); }
@@ -94,7 +94,7 @@ namespace FabStack.Cluster.App.ViewModels
         #region Methods
         public void Apply(LoadLockSnapshot snapshot)
         {
-            Apply(snapshot.Module, showWafer: true);
+            Apply(snapshot.Module, showWafer: false);       // LL에는 낱장이 아니라 카세트가 들어간다(OverviewViewModel.Slots)
             AtmGate.Apply(snapshot.AtmGate);
             VacGate.Apply(snapshot.VacGate);
         }
@@ -206,14 +206,18 @@ namespace FabStack.Cluster.App.ViewModels
     public sealed class SlotViewModel : ObservableObject
     {
         #region Fields
+        private bool hasWafer;
         private bool isPresent;
         private WaferState state;
+        private string detail = "";
         #endregion
 
         #region Properties
         public int Number { get; }
+        public bool HasWafer { get => hasWafer; private set => SetProperty(ref hasWafer, value); }         // false면 빈 슬롯
         public bool IsPresent { get => isPresent; private set => SetProperty(ref isPresent, value); }      // false면 장비 안에 나가 있다
         public WaferState State { get => state; private set => SetProperty(ref state, value); }
+        public string Detail { get => detail; private set => SetProperty(ref detail, value); }             // 마우스를 올리면 보이는 설명
         #endregion
 
         #region Constructor
@@ -226,9 +230,22 @@ namespace FabStack.Cluster.App.ViewModels
         #region Methods
         public void Apply(SlotSnapshot snapshot)
         {
-            IsPresent = snapshot.Present;
+            HasWafer = snapshot.HasWafer;
+            IsPresent = snapshot.HasWafer && snapshot.Present;
             State = snapshot.State;
+            Detail = snapshot.HasWafer
+                ? $"슬롯 {snapshot.Number} · {snapshot.Recipe} · {snapshot.Chamber} · {StateText(snapshot.State)}"
+                : $"슬롯 {snapshot.Number} · 비어 있음";
         }
+
+        public static string StateText(WaferState state) => state switch
+        {
+            WaferState.Unprocessed => "공정 전",
+            WaferState.Processing => "공정 중",
+            WaferState.Processed => "완료",
+            WaferState.Aborted => "중단",
+            _ => state.ToString()
+        };
         #endregion
     }
 
@@ -236,8 +253,11 @@ namespace FabStack.Cluster.App.ViewModels
     public sealed class OverviewViewModel : ObservableObject
     {
         #region Fields
-        private string cassetteId = "";
+        private bool hasCassette;
+        private string lotId = "";
+        private string lotStateText = "";
         private string cassetteSummary = "";
+        private string cassetteCountText = "";
         #endregion
 
         #region Properties
@@ -246,9 +266,14 @@ namespace FabStack.Cluster.App.ViewModels
         public RobotViewModel Robot { get; } = new();
         public ObservableCollection<ChamberViewModel> Chambers { get; } = new();        // PM들
         public ObservableCollection<ChamberViewModel> Modules { get; } = new();         // 상태 목록용: LL, TM, PM들
+
+        // LL 안의 카세트
         public ObservableCollection<SlotViewModel> Slots { get; } = new();              // 위 칸이 높은 번호
-        public string CassetteId { get => cassetteId; private set => SetProperty(ref cassetteId, value); }
+        public bool HasCassette { get => hasCassette; private set => SetProperty(ref hasCassette, value); }
+        public string LotId { get => lotId; private set => SetProperty(ref lotId, value); }                           // 카세트가 없으면 "카세트 없음"
+        public string LotStateText { get => lotStateText; private set => SetProperty(ref lotStateText, value); }      // "시작 대기", "진행 중" 등
         public string CassetteSummary { get => cassetteSummary; private set => SetProperty(ref cassetteSummary, value); }
+        public string CassetteCountText { get => cassetteCountText; private set => SetProperty(ref cassetteCountText, value); }   // 모식도의 카세트 위 글자 "7매"
         #endregion
 
         #region Methods
@@ -270,20 +295,37 @@ namespace FabStack.Cluster.App.ViewModels
                 foreach (ChamberViewModel chamber in Chambers) Modules.Add(chamber);
             }
 
-            if (Slots.Count != snapshot.Slots.Count)
+            LotSnapshot lot = snapshot.Lot;
+            IReadOnlyList<SlotSnapshot> slots = lot.Slots;
+            if (Slots.Count != slots.Count)
             {
                 Slots.Clear();
-                for (int i = snapshot.Slots.Count - 1; i >= 0; i--)
-                    Slots.Add(new SlotViewModel(snapshot.Slots[i].Number));
+                for (int i = slots.Count - 1; i >= 0; i--)
+                    Slots.Add(new SlotViewModel(slots[i].Number));
             }
-            IReadOnlyList<SlotSnapshot> slots = snapshot.Slots;
             foreach (SlotViewModel slot in Slots)
                 slot.Apply(slots[slot.Number - 1]);
 
-            CassetteId = snapshot.CassetteId;
-            int inCassette = slots.Count(slot => slot.Present);
-            int done = slots.Count(slot => slot.Present && slot.State == WaferState.Processed);
-            CassetteSummary = $"카세트 {inCassette}매 · 완료 {done} / {slots.Count}";
+            int wafers = slots.Count(slot => slot.HasWafer);
+            int inCassette = slots.Count(slot => slot.HasWafer && slot.Present);
+            int done = slots.Count(slot => slot.HasWafer && slot.Present && slot.State == WaferState.Processed);
+
+            HasCassette = lot.State != LotState.None;
+            LotId = HasCassette ? lot.LotId : "카세트 없음";
+            LotStateText = lot.State switch
+            {
+                LotState.Loaded => "시작 대기",
+                LotState.Running => "진행 중",
+                LotState.Completed => "배출 대기",
+                _ => "투입 대기"
+            };
+            CassetteSummary = lot.State switch
+            {
+                LotState.None => "-",
+                LotState.Loaded => "레시피 선택 후 시작",
+                _ => $"완료 {done} / {wafers} · 안에 {inCassette}매"
+            };
+            CassetteCountText = lot.State is LotState.Running or LotState.Completed ? $"{inCassette}매" : "";
         }
         #endregion
     }

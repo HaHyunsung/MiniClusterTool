@@ -1,0 +1,43 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Controls.ChamberUnit"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d"
+             x:Name="Root" Width="300" Height="240">
+    <!-- 챔버 한 기(LL, PM 공통): 진공측 게이트 + 몸체 + 스테이지 + 배기·벤트. DataContext: ChamberViewModel.
+         TM 아래쪽에 붙는 모양으로 그려 두었다. 게이트가 위(TM 쪽), 배기·벤트가 오른쪽이다.
+         이 그림에서 TM 중심은 (100, -125)이다. 화면에 놓을 때 이 점을 중심으로 돌리면 다른 자리의 챔버가 된다.
+         HasGasLines="True"면 바깥 벽에 가스 밸브 3개가 붙는다(PM).
+         몸체 테두리 색 = 진공 단계 -->
+    <Canvas>
+        <controls:ExhaustLine Canvas.Left="195" Canvas.Top="153" />
+        <controls:VentLine Canvas.Left="195" Canvas.Top="56" />
+
+        <!-- 몸체와 스테이지 -->
+        <Rectangle Canvas.Left="5" Canvas.Top="25" Width="190" Height="174" RadiusX="16" RadiusY="16"
+                   Fill="{StaticResource BodyBrush}" StrokeThickness="6"
+                   Stroke="{Binding Vacuum, Converter={StaticResource StatusBrush}}" d:Stroke="#1098AD" />
+        <Ellipse Canvas.Left="36" Canvas.Top="48" Width="128" Height="128"
+                 Fill="{StaticResource StageBrush}" Stroke="{StaticResource StageLineBrush}" StrokeThickness="2" />
+
+        <!-- 가스 인렛 (PM만): 벽 → 밸브 → 모음 배관 -->
+        <Canvas Visibility="{Binding HasGasLines, ElementName=Root, Converter={StaticResource BoolToVisibility}}">
+            <Line Style="{StaticResource Pipe}" X1="62" Y1="217" X2="138" Y2="217" />
+            <Line Style="{StaticResource Pipe}" X1="62" Y1="199" X2="62" Y2="217" />
+            <Line Style="{StaticResource Pipe}" X1="100" Y1="199" X2="100" Y2="227" />
+            <Line Style="{StaticResource Pipe}" X1="138" Y1="199" X2="138" Y2="217" />
+            <controls:ValveSymbol Canvas.Left="53" Canvas.Top="190" Width="18" Height="18" IsRound="True" ToolTip="{Binding GasValves[0].Name}"
+                                  State="{Binding GasValves[0].State}" IsFaulted="{Binding GasValves[0].IsFaulted}" />
+            <controls:ValveSymbol Canvas.Left="91" Canvas.Top="190" Width="18" Height="18" IsRound="True" ToolTip="{Binding GasValves[1].Name}"
+                                  State="{Binding GasValves[1].State}" IsFaulted="{Binding GasValves[1].IsFaulted}" />
+            <controls:ValveSymbol Canvas.Left="129" Canvas.Top="190" Width="18" Height="18" IsRound="True" ToolTip="{Binding GasValves[2].Name}"
+                                  State="{Binding GasValves[2].State}" IsFaulted="{Binding GasValves[2].IsFaulted}" />
+        </Canvas>
+
+        <!-- 진공측 게이트 (TM과 챔버 사이) -->
+        <controls:GateValve Canvas.Left="40" Canvas.Top="2" ToolTip="{Binding VacGate.Name}"
+                            State="{Binding VacGate.State}" IsFaulted="{Binding VacGate.IsFaulted}" />
+    </Canvas>
+</UserControl>

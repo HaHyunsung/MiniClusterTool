@@ -13,6 +13,11 @@ namespace FabStack.Cluster.App
         CommandResult Execute(ToolCommand command);         // 장비 운전 명령
         CommandResult Execute(DeviceCommand command);       // 장치 수동 조작
         CommandResult ChangeMode(OperationMode mode);
+
+        ToolLayout Layout { get; }                          // 장비 구성 (슬롯 수, 챔버). 레시피 화면이 검증에 쓴다
+        CommandResult LoadLot();                            // 랏 투입 (카세트를 LL에 넣었다)
+        CommandResult StartLot(string lotRecipe);           // 고른 Lot 레시피로 랏 시작. 검증에 걸리면 거부와 이유
+        CommandResult UnloadLot();                          // 랏 배출 (카세트를 꺼냈다)
     }
 
     // 실제 창구. 읽기와 명령을 전부 스캔 사이에 끼워 실행한다(IScanInvoker)
@@ -26,19 +31,31 @@ namespace FabStack.Cluster.App
         private readonly AlarmManager alarms;
         private readonly Func<bool> connected;
         private readonly IScanInvoker invoker;
+        private readonly ILotRecipeRepository lotRecipes;
+        private readonly IRecipeRepository recipes;
+        private readonly Func<DateTimeOffset> now;
         private readonly Dictionary<string, List<DeviceEntry>> devicesByModule = new();    // 키: 모듈 이름
         private readonly Dictionary<DeviceCommand, ActionEntry> actions = new();
         #endregion
 
+        #region Properties
+        public ToolLayout Layout => tool.Layout;            // 조립할 때 정해지고 바뀌지 않는다
+        #endregion
+
         #region Constructor
         // connected: 장비와 통신이 붙어 있는가 (스캔 안에서 불린다)
-        public ClusterSession(ClusterTool tool, ModeSelector mode, AlarmManager alarms, Func<bool> connected, IScanInvoker invoker)
+        // now: 랏 번호에 넣을 시각. 테스트에서 고정하려고 받는다
+        public ClusterSession(ClusterTool tool, ModeSelector mode, AlarmManager alarms, Func<bool> connected, IScanInvoker invoker,
+                              ILotRecipeRepository lotRecipes, IRecipeRepository recipes, Func<DateTimeOffset>? now = null)
         {
             this.tool = tool;
             this.mode = mode;
             this.alarms = alarms;
             this.connected = connected;
             this.invoker = invoker;
+            this.lotRecipes = lotRecipes;
+            this.recipes = recipes;
+            this.now = now ?? (() => DateTimeOffset.Now);
 
             // 로봇이 드나드는 자리 = TM에 붙은 모듈들
             List<string> stations = new() { tool.LoadLock.Name };
@@ -104,6 +121,52 @@ namespace FabStack.Cluster.App
                     ? "Manual 전환 거부: 장비가 Aborted 상태여야 함 (Abort 먼저)"
                     : $"{target} 전환 거부: 장비가 Aborted 또는 Homed 상태이고 장치가 모두 멈춰 있어야 함"));
 
+        // 랏 번호는 투입 시각으로 매긴다
+        public CommandResult LoadLot()
+        {
+            string lotId = $"LOT-{now().ToLocalTime():yyyyMMdd-HHmmss}";
+            return invoker.Invoke(() =>
+            {
+                IReadOnlyList<string> blocked = tool.LoadPermissive.BlockedReasons;
+                if (blocked.Count > 0) return Rejected("랏 투입", blocked);
+
+                return tool.LoadLot(lotId) ? new CommandResult(true, $"랏 투입: {lotId}") : new CommandResult(false, "랏 투입 거부");
+            });
+        }
+
+        // 레시피를 DB에서 읽는 것은 스캔 밖에서 하고(스캔을 붙잡지 않도록), 검증과 시작만 스캔 사이에 끼운다.
+        // 이때 읽은 버전이 그 랏에 고정된다
+        public CommandResult StartLot(string lotRecipe)
+        {
+            if (string.IsNullOrWhiteSpace(lotRecipe)) return new CommandResult(false, "랏 시작 거부: Lot 레시피를 고르지 않음");
+
+            LotRecipe? recipe = lotRecipes.GetLatest(lotRecipe);
+            if (recipe is null) return new CommandResult(false, $"랏 시작 거부: Lot 레시피 '{lotRecipe}' 없음");
+
+            LotJob job = LotJob.Resolve(recipe, recipes);
+            return invoker.Invoke(() =>
+            {
+                IReadOnlyList<string> blocked = tool.StartBlockedReasons(job);
+                if (blocked.Count > 0) return Rejected("랏 시작", blocked);
+
+                return tool.StartLot(job)
+                    ? new CommandResult(true, $"랏 시작: {recipe.Name} v{recipe.Version}, 웨이퍼 {recipe.Slots.Count}매")
+                    : new CommandResult(false, "랏 시작 거부");
+            });
+        }
+
+        public CommandResult UnloadLot() => invoker.Invoke(() =>
+        {
+            IReadOnlyList<string> blocked = tool.UnloadPermissive.BlockedReasons;
+            if (blocked.Count > 0) return Rejected("랏 배출", blocked);
+
+            string lotId = tool.Cassette?.Id ?? "";
+            return tool.UnloadLot() ? new CommandResult(true, $"랏 배출: {lotId}") : new CommandResult(false, "랏 배출 거부");
+        });
+
+        private static CommandResult Rejected(string name, IReadOnlyList<string> reasons) =>
+            new CommandResult(false, $"{name} 거부: {string.Join(" | ", reasons)}");
+
         private static CommandResult Result(string name, bool accepted) =>
             new CommandResult(accepted, accepted ? $"{name} 수락" : $"{name} 거부");
 
@@ -115,25 +178,45 @@ namespace FabStack.Cluster.App
         {
             LoadLock ll = tool.LoadLock;
             TransferModule tm = tool.TransferModule;
+            Cassette? cassette = tool.Cassette;
 
-            // 이송 중 로봇이 든 웨이퍼: 장부(모듈의 Wafer)는 이송이 끝나야 옮겨 적히므로 그 사이에는 로봇 위에 그린다
+            // 이송 중 로봇이 든 웨이퍼: 장부(슬롯, PM의 Wafer)는 이송이 끝나야 옮겨 적히므로 그 사이에는 로봇 위에 그린다
             bool carrying = tm.Robot.HasWafer && tm.Source is not null;
-            Wafer? carried = carrying ? WaferAt(tm.Source!.Name) : null;
+            bool fromLoadLock = carrying && tm.Source!.Name == ll.Name;
+            Wafer? carried = !carrying ? null
+                : fromLoadLock ? SlotWafer(cassette, tm.SourceSlot)
+                : tool.ProcessChambers.FirstOrDefault(pm => pm.Name == tm.Source!.Name)?.Wafer;
             Wafer? Shown(string module, Wafer? wafer) => carrying && tm.Source!.Name == module ? null : wafer;
 
+            // 슬롯: 랏에 속한 웨이퍼는 꺼내 가도 번호로 찾을 수 있다
+            Dictionary<int, Wafer> owned = cassette?.Wafers.ToDictionary(wafer => wafer.Id) ?? new Dictionary<int, Wafer>();
             List<SlotSnapshot> slots = new();
-            for (int i = 0; i < tool.Cassette.Wafers.Count; i++)
-                slots.Add(new SlotSnapshot(i + 1, tool.Cassette.Slots[i] is not null, tool.Cassette.Wafers[i].State));
+            for (int number = 1; number <= tool.Layout.SlotCount; number++)
+            {
+                if (!owned.TryGetValue(number, out Wafer? wafer))
+                {
+                    slots.Add(new SlotSnapshot(number, HasWafer: false, Present: false, WaferState.Unprocessed, "", ""));
+                    continue;
+                }
+
+                bool present = SlotWafer(cassette, number) is not null && !(fromLoadLock && tm.SourceSlot == number);
+                slots.Add(new SlotSnapshot(number, HasWafer: true, present, wafer.State,
+                                           $"{wafer.Recipe.Name} v{wafer.Recipe.Version}", wafer.Chamber ?? "자동"));
+            }
+
+            LotSnapshot lot = new LotSnapshot(
+                tool.LotState, cassette?.Id ?? "", tool.Job?.Recipe.Name ?? "", tool.Job?.Recipe.Version ?? 0, slots,
+                tool.LoadPermissive.IsAllowed, tool.LoadPermissive.BlockedReasonsText,
+                tool.StartPermissive.IsAllowed, tool.StartPermissive.BlockedReasonsText,
+                tool.UnloadPermissive.IsAllowed, tool.UnloadPermissive.BlockedReasonsText);
 
             return new ClusterSnapshot(
                 Connected: connected(),
                 Mode: mode.Mode,
-                Tool: new ToolSnapshot(tool.State, tool.CurrentStep?.Name, Describe(tool.Fault), tool.CanHome, tool.CanRun, tool.CanStop),
-                RecipeName: tool.Recipe.Name,
-                RecipeVersion: tool.Recipe.Version,
-                CassetteId: tool.Cassette.Id,
-                Slots: slots,
-                LoadLock: new LoadLockSnapshot(Module(ll, ll.Chamber, Shown(ll.Name, ll.Wafer)), Gate(ll.AtmGate), Gate(ll.VacGate)),
+                Tool: new ToolSnapshot(tool.State, tool.CurrentStep?.Name, Describe(tool.Fault), tool.CanHome, tool.CanRun, tool.CanStop,
+                                       string.Join(" | ", tool.RunBlockedReasons)),
+                Lot: lot,
+                LoadLock: new LoadLockSnapshot(Module(ll, ll.Chamber, null), Gate(ll.AtmGate), Gate(ll.VacGate)),
                 Transfer: new TransferSnapshot(Module(tm, tm.Chamber, carried), tm.Robot.State, tm.Robot.HasWafer,
                                                tm.Robot.Fault is not null, tm.Robot.Target?.Name),
                 Chambers: tool.ProcessChambers.Select(pm => new ProcessChamberSnapshot(
@@ -142,11 +225,8 @@ namespace FabStack.Cluster.App
                 Alarms: alarms.Active.OrderByDescending(alarm => alarm.Severity).ThenBy(alarm => alarm.RaisedAt).ToList());
         }
 
-        private Wafer? WaferAt(string module)
-        {
-            if (tool.LoadLock.Name == module) return tool.LoadLock.Wafer;
-            return tool.ProcessChambers.FirstOrDefault(pm => pm.Name == module)?.Wafer;
-        }
+        private static Wafer? SlotWafer(Cassette? cassette, int slot) =>
+            cassette is not null && slot >= 1 && slot <= cassette.SlotCount ? cassette.Slots[slot - 1] : null;
 
         private ModuleSnapshot Module(ModuleBase module, VacuumChamber chamber, Wafer? wafer) =>
             new ModuleSnapshot(module.Name, module.State, module.CurrentStep?.Name, Describe(module.Fault),

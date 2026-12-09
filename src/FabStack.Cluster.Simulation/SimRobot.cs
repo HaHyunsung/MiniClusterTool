@@ -45,6 +45,8 @@ namespace FabStack.Cluster.Simulation
 
         public RobotStation? Target { get; private set; }
 
+        public int Slot { get; private set; } = 1;            // 마지막으로 명령받은 슬롯 번호
+
         public Fault? Fault { get; private set; }
 
         public bool StandStill
@@ -77,14 +79,15 @@ namespace FabStack.Cluster.Simulation
             return true;
         }
 
-        public bool Pick(RobotStation station) => StartMotion(Motion.Pick, station);
+        public bool Pick(RobotStation station, int slot = 1) => StartMotion(Motion.Pick, station, slot);
 
-        public bool Place(RobotStation station) => StartMotion(Motion.Place, station);
+        public bool Place(RobotStation station, int slot = 1) => StartMotion(Motion.Place, station, slot);
 
-        private bool StartMotion(Motion requested, RobotStation station)
+        private bool StartMotion(Motion requested, RobotStation station, int slot)
         {
             if (Fault is not null) return false;
-            if (State == RobotState.Moving && motion == requested && Target == station) return true;   // 같은 명령 재호출
+            if (slot < 1) return false;
+            if (State == RobotState.Moving && motion == requested && Target == station && Slot == slot) return true;   // 같은 명령 재호출
             if (State != RobotState.Ready) return false;
             if (requested == Motion.Pick && HasWafer) return false;
             if (requested == Motion.Place && !HasWafer) return false;
@@ -93,6 +96,7 @@ namespace FabStack.Cluster.Simulation
             State = RobotState.Moving;
             motion = requested;
             Target = station;
+            Slot = slot;
             timer.Tick();
 
             return true;

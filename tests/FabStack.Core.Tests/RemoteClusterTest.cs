@@ -41,9 +41,7 @@ namespace FabStack.Core.Tests
                                                PumpDownTimeout: TimeSpan.FromSeconds(10), VentTimeout: TimeSpan.FromSeconds(10)),
                 ModuleTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(5)),
                 ToolTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(10)),
-                Recipe: new ProcessRecipe("Test", Temperature: 200, GasOpen: new[] { true, false, true },
-                                          HoldTime: TimeSpan.FromSeconds(1), RampTimeout: TimeSpan.FromSeconds(10)),
-                WaferCount: 3);
+                SlotCount: 3);
             tool = ClusterBuilder.Build(devices, settings, new ModeSelector(OperationMode.Auto), clock, scanCycle);
         }
         #endregion
@@ -79,6 +77,15 @@ namespace FabStack.Core.Tests
             Assert.True(tool.Home());
             RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));
             Assert.True(tool.Run());
+        }
+
+        // 기동 → LL 문이 열리면 3매짜리 랏 투입·시작
+        private void StartLot()
+        {
+            StartTool();
+            RunUntil(() => tool.LoadPermissive.IsAllowed, TimeSpan.FromSeconds(60));
+            Assert.True(tool.LoadLot("LOT-T"));
+            Assert.True(tool.StartLot(TestLots.Job(3, TestLots.Process(holdSeconds: 1))));
         }
 
         [Fact]
@@ -122,25 +129,26 @@ namespace FabStack.Core.Tests
         [Fact]
         public void ThreeWafers_AllProcessed_ThroughLink()
         {
-            StartTool();
+            StartLot();
 
-            RunUntil(() => tool.Cassette.IsComplete && tool.State == OperationState.Idle, TimeSpan.FromSeconds(300));
+            RunUntil(() => tool.LotState == LotState.Completed && tool.State == OperationState.Idle, TimeSpan.FromSeconds(300));
 
-            Assert.Equal(3, tool.Cassette.Wafers.Count(w => w.State == WaferState.Processed));
+            Assert.Equal(3, tool.Cassette!.Wafers.Count(w => w.State == WaferState.Processed));
+            Assert.Equal(3, sim.Robot.Slot);                            // 슬롯 번호가 통신을 거쳐 장비 쪽 로봇까지 간다
             Assert.Null(tool.Fault);
         }
 
         [Fact]
         public void SimValveNoResponse_ReportedFaultReachesController_ToolAborts()
         {
-            StartTool();
+            StartLot();
             RunUntil(() => tool.ProcessChambers[0].ProcessRequested, TimeSpan.FromSeconds(60));
-            sim.Valves["LL.Vent"].RespondsToCommand = false;            // 둘째 웨이퍼 투입 때 LL 벤트가 응답하지 않는다
+            sim.Valves["PM2.Gate"].RespondsToCommand = false;           // 둘째 웨이퍼를 받을 PM2의 게이트가 응답하지 않는다
 
             RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(60));
 
             Assert.NotNull(tool.Fault);
-            Assert.Equal("LL.Vent", tool.Fault.Source);
+            Assert.Equal("PM2.Gate", tool.Fault.Source);
             Assert.Equal(RemoteFault.DeviceReported, tool.Fault.Code);
             Assert.Contains("OpenTimeout", tool.Fault.Message);
         }
@@ -148,7 +156,7 @@ namespace FabStack.Core.Tests
         [Fact]
         public void LinkLost_AllModulesAbort_AfterReconnectAndClear_HomeWorks()
         {
-            StartTool();
+            StartLot();
             RunUntil(() => tool.ProcessChambers[0].ProcessRequested, TimeSpan.FromSeconds(60));
 
             wire.Connected = false;

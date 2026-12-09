@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Threading.Tasks;
 using FabStack.Core;
 
@@ -9,9 +10,10 @@ namespace FabStack.Cluster.Infrastructure
         string Host = "127.0.0.1",
         int Port = 15000,
         string DatabasePath = "cluster.db",
-        string RecipeName = "Demo",
+        string RecipeName = "Demo",             // 기본 Process 레시피 이름 (DB에 없을 때 만든다)
+        string LotRecipeName = "Demo-Lot",      // 기본 Lot 레시피 이름 (DB에 Lot 레시피가 하나도 없을 때 만든다)
         int ChamberCount = 2,
-        int WaferCount = 10);
+        int SlotCount = 10);                    // 카세트 슬롯 수
 
     // 제어기 한 벌의 조립과 기동·정지. 콘솔 제어기와 WPF 제어기가 같이 쓴다.
     //
@@ -36,9 +38,9 @@ namespace FabStack.Cluster.Infrastructure
         public ModeSelector Mode { get; }
         public ClusterTool Tool { get; }
         public AlarmManager Alarms { get; }
-        public ProcessRecipe Recipe { get; }
         public SqliteDatabase Database { get; }
         public SqliteRecipeRepository Recipes { get; }
+        public SqliteLotRecipeRepository LotRecipes { get; }
         public SqliteHistoryQueries Queries { get; }
         #endregion
 
@@ -48,13 +50,12 @@ namespace FabStack.Cluster.Infrastructure
             Options = options;
             SystemClock clock = new SystemClock();
 
-            // 0. DB: 스키마·정리 → 레시피 읽기(없으면 기본 레시피를 1버전으로 저장)
+            // 0. DB: 스키마·정리 → 기본 레시피(없을 때만 1버전으로 저장)
             Database = new SqliteDatabase(options.DatabasePath);
             Database.Initialize(clock.Now, Retention);
             Recipes = new SqliteRecipeRepository(Database, clock);
-            Recipe = Recipes.GetLatest(options.RecipeName)
-                     ?? Recipes.SaveNewVersion(new ProcessRecipe(options.RecipeName, Temperature: 200, GasOpen: new[] { true, false, true },
-                                                                 HoldTime: TimeSpan.FromSeconds(5), RampTimeout: TimeSpan.FromSeconds(15)));
+            LotRecipes = new SqliteLotRecipeRepository(Database, clock);
+            SeedRecipes(options);
             Queries = new SqliteHistoryQueries(Database, Recipes);
             history = new SqliteHistoryWriter(Database);
 
@@ -71,9 +72,7 @@ namespace FabStack.Cluster.Infrastructure
                                                PumpDownTimeout: TimeSpan.FromSeconds(20), VentTimeout: TimeSpan.FromSeconds(20)),
                 ModuleTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(5)),
                 ToolTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(10)),
-                Recipe: Recipe,
-                WaferCount: options.WaferCount,
-                CassetteId: $"CST-{DateTime.Now:yyyyMMdd-HHmmss}");
+                SlotCount: options.SlotCount);
 
             Mode = new ModeSelector(OperationMode.Auto);
             Tool = ClusterBuilder.Build(devices, settings, Mode, clock, ScanCycle, history);
@@ -100,6 +99,19 @@ namespace FabStack.Cluster.Infrastructure
         }
 
         public async ValueTask DisposeAsync() => await StopAsync();
+
+        // 처음 실행한 DB에는 레시피가 없다. 바로 돌려 볼 수 있게 기본 Process 레시피와,
+        // 모든 슬롯을 그 레시피로 자동 챔버에서 처리하는 기본 Lot 레시피를 넣어 둔다
+        private void SeedRecipes(RuntimeOptions options)
+        {
+            if (Recipes.GetLatest(options.RecipeName) is null)
+                Recipes.SaveNewVersion(new ProcessRecipe(options.RecipeName, Temperature: 200, GasOpen: new[] { true, false, true },
+                                                         HoldTime: TimeSpan.FromSeconds(5), RampTimeout: TimeSpan.FromSeconds(15)));
+
+            if (LotRecipes.GetNames().Count == 0)
+                LotRecipes.SaveNewVersion(new LotRecipe(options.LotRecipeName,
+                    Enumerable.Range(1, options.SlotCount).Select(slot => new LotSlot(slot, options.RecipeName)).ToList()));
+        }
 
         // 켠 직후(None)에는 장비가 어떤 상태로 있는지 모른다. 장비와 통신이 되면 Abort를 한 번 실행해
         // 안전 상태(밸브 닫힘, 펌프 정지)를 만들고 Aborted에서 시작한다. 그래서 운전자는 Home부터 누르면 된다.

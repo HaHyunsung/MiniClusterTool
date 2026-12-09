@@ -70,7 +70,7 @@ namespace FabStack.Cluster.App
         PumpState Pump,
         GateSnapshot PumpValve,
         GateSnapshot VentValve,
-        int? WaferId,                   // 안에 있는 웨이퍼 번호. 없으면 null
+        int? WaferId,                   // 안에 있는 웨이퍼 번호. 없으면 null (LL은 카세트가 들어가므로 항상 null)
         WaferState? WaferState,
         IReadOnlyList<DeviceSnapshot> Devices);
 
@@ -89,19 +89,37 @@ namespace FabStack.Cluster.App
         bool Processing,                // 공정 요청 처리 중
         int ProcessCount);
 
-    // 카세트 슬롯 한 칸. Present가 false면 웨이퍼가 장비 안에 나가 있다
-    public sealed record SlotSnapshot(int Number, bool Present, WaferState State);
+    // 카세트 슬롯 한 칸. HasWafer가 false면 빈 슬롯, Present가 false면 그 웨이퍼가 장비 안에 나가 있다
+    public sealed record SlotSnapshot(
+        int Number,
+        bool HasWafer,
+        bool Present,
+        WaferState State,
+        string Recipe,                  // 이 웨이퍼의 Process 레시피 "이름 v버전". 빈 슬롯이면 ""
+        string Chamber);                // 지정 챔버 이름, 자동이면 "자동". 빈 슬롯이면 ""
 
-    public sealed record ToolSnapshot(OperationState State, string? Step, string? Fault, bool CanHome, bool CanRun, bool CanStop);
+    // 랏(LL 안의 카세트) 상태와 랏 조작 가능 여부. 막혀 있으면 Blocked에 이유
+    public sealed record LotSnapshot(
+        LotState State,
+        string LotId,                   // 카세트가 없으면 ""
+        string RecipeName,              // 시작한 Lot 레시피. 시작 전이면 ""
+        int RecipeVersion,
+        IReadOnlyList<SlotSnapshot> Slots,      // 카세트가 없어도 슬롯 수만큼 (전부 빈 슬롯)
+        bool CanLoad,
+        string LoadBlocked,
+        bool CanStart,                  // 레시피와 무관한 조건만 본다. 레시피 검증은 시작을 누를 때 한다
+        string StartBlocked,
+        bool CanUnload,
+        string UnloadBlocked);
+
+    public sealed record ToolSnapshot(OperationState State, string? Step, string? Fault, bool CanHome, bool CanRun, bool CanStop,
+                                      string RunBlocked);      // Run이 장비 조건으로 막혀 있으면 그 이유
 
     public sealed record ClusterSnapshot(
         bool Connected,
         OperationMode Mode,
         ToolSnapshot Tool,
-        string RecipeName,
-        int RecipeVersion,
-        string CassetteId,
-        IReadOnlyList<SlotSnapshot> Slots,
+        LotSnapshot Lot,
         LoadLockSnapshot LoadLock,
         TransferSnapshot Transfer,
         IReadOnlyList<ProcessChamberSnapshot> Chambers,

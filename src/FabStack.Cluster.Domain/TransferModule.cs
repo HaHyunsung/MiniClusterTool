@@ -14,6 +14,8 @@ namespace FabStack.Cluster
         private readonly VacuumChamber chamber;
         private RobotStation? source;
         private RobotStation? destination;
+        private int sourceSlot = 1;
+        private int destinationSlot = 1;
         private bool pumping;
         #endregion
 
@@ -22,7 +24,10 @@ namespace FabStack.Cluster
         public VacuumChamber Chamber => chamber;
         public RobotStation? Source => source;
         public RobotStation? Destination => destination;
+        public int SourceSlot => sourceSlot;                    // 집을 슬롯 번호 (카세트가 있는 스테이션용, 그 밖에는 1)
+        public int DestinationSlot => destinationSlot;          // 놓을 슬롯 번호
         public bool TransferRequested => source is not null;
+        public int TransferCount { get; private set; }          // 끝까지 마친 이송 횟수. 요청한 쪽이 완료와 포기를 구분하는 데 쓴다
         public bool Busy => pumping || TransferRequested;
         #endregion
 
@@ -44,16 +49,26 @@ namespace FabStack.Cluster
         #endregion
 
         #region Methods
-        // 즉시 bool. 완료는 TransferRequested가 false로 돌아오는 것으로 확인
-        public bool RequestTransfer(RobotStation pickFrom, RobotStation placeTo)
+        // 즉시 bool. 요청이 끝나면 TransferRequested가 false로 돌아온다.
+        // 끝까지 마쳤으면 TransferCount가 늘어난다. 늘지 않았으면 집기 전에 포기했거나 Abort된 것이다
+        public bool RequestTransfer(RobotStation pickFrom, RobotStation placeTo, int pickSlot = 1, int placeSlot = 1)
         {
             if (State is not (OperationState.Idle or OperationState.Running)) return false;
             if (TransferRequested) return false;
             if (pickFrom == placeTo) return false;
+            if (pickSlot < 1 || placeSlot < 1) return false;
 
             source = pickFrom;
             destination = placeTo;
+            sourceSlot = pickSlot;
+            destinationSlot = placeSlot;
             return true;
+        }
+
+        private bool CompleteTransfer()
+        {
+            TransferCount++;
+            return ClearRequest();
         }
 
         private bool ClearRequest()
@@ -103,6 +118,8 @@ namespace FabStack.Cluster
 
                 RobotStation pickFrom = source!;
                 RobotStation placeTo = destination!;
+                int pickSlot = sourceSlot;
+                int placeSlot = destinationSlot;
 
                 // 아직 웨이퍼를 집기 전이므로 Stop이 오면 이송을 포기하고 끝낸다
                 yield return new Step($"{pickFrom.Name} 진입 허용 대기", Until: () => robot.AccessPermissive(pickFrom).IsAllowed || StopRequested);
@@ -111,13 +128,13 @@ namespace FabStack.Cluster
                     ClearRequest();
                     yield break;
                 }
-                yield return new Step($"{pickFrom.Name} Pick", Action: () => robot.Pick(pickFrom), Until: () => robot.State == RobotState.Ready);
+                yield return new Step($"{pickFrom.Name} Pick", Action: () => robot.Pick(pickFrom, pickSlot), Until: () => robot.State == RobotState.Ready);
 
                 // 웨이퍼를 든 뒤에는 Stop이 와도 놓을 때까지 진행한다
                 yield return new Step($"{placeTo.Name} 진입 허용 대기", Until: () => robot.AccessPermissive(placeTo).IsAllowed);
                 // 요청은 내려놓은 그 스캔에 해제한다. 한 스캔 늦으면 "웨이퍼는 놓았는데 이송 중"인 순간이 밖에 보인다
-                yield return new Step($"{placeTo.Name} Place", Action: () => robot.Place(placeTo), Until: () => robot.State == RobotState.Ready,
-                                      Then: () => ClearRequest());
+                yield return new Step($"{placeTo.Name} Place", Action: () => robot.Place(placeTo, placeSlot), Until: () => robot.State == RobotState.Ready,
+                                      Then: () => CompleteTransfer());
             }
         }
         #endregion

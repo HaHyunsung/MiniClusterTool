@@ -1,0 +1,17 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Controls.VentLine"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d"
+             Width="68" Height="18">
+    <!-- 벤트 계통: 챔버 벽 → 벤트 밸브 → 가스 공급 쪽(열린 끝). DataContext: ChamberViewModel.
+         왼쪽 가운데 (0, 9)가 챔버 벽에 붙는 점이고 오른쪽으로 뻗는다 -->
+    <Canvas>
+        <Line Style="{StaticResource Pipe}" X1="0" Y1="9" X2="66" Y2="9" />
+        <controls:ValveSymbol Canvas.Left="22" Canvas.Top="0" ToolTip="{Binding VentValve.Name}"
+                              State="{Binding VentValve.State}" IsFaulted="{Binding VentValve.IsFaulted}" />
+        <Polyline Points="58,2 66,9 58,16" Stroke="{StaticResource PipeBrush}" StrokeThickness="3" />
+    </Canvas>
+</UserControl>

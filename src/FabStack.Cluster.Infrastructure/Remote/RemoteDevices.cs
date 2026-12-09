@@ -186,23 +186,25 @@ namespace FabStack.Cluster.Infrastructure
             return true;
         }
 
-        public bool Pick(RobotStation station)
+        public bool Pick(RobotStation station, int slot = 1)
         {
             if (HasWafer) return false;
-            return Move("Pick", station);
+            return Move("Pick", station, slot);
         }
 
-        public bool Place(RobotStation station)
+        public bool Place(RobotStation station, int slot = 1)
         {
             if (!HasWafer) return false;
-            return Move("Place", station);
+            return Move("Place", station, slot);
         }
 
-        private bool Move(string command, RobotStation station)
+        // 명령 인자는 "스테이션:슬롯" (예: "LL:3")
+        private bool Move(string command, RobotStation station, int slot)
         {
             if (Fault is not null || State != RobotState.Ready) return false;
+            if (slot < 1) return false;
             if (!AccessPermissive(station).IsAllowed) return false;
-            if (!Send(command, station.Name, completion: IsReady)) return false;
+            if (!Send(command, $"{station.Name}:{slot}", completion: IsReady)) return false;
 
             moving = RobotState.Moving;
             commandedTarget = station;
