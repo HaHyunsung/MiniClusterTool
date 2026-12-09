@@ -23,6 +23,7 @@ namespace FabStack.Cluster
         public RobotStation? Source => source;
         public RobotStation? Destination => destination;
         public bool TransferRequested => source is not null;
+        public bool Busy => pumping || TransferRequested;
         #endregion
 
         #region Constructor

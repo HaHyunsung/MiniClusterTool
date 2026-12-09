@@ -4,9 +4,16 @@ using FabStack.Core;
 
 namespace FabStack.Cluster
 {
+    public enum ProcessChamberRequest
+    {
+        None = 0,
+        Process = 1,        // 레시피대로 공정
+        OpenGate = 2,       // 슬롯 게이트 열기 (웨이퍼 반입·반출용)
+        CloseGate = 3       // 슬롯 게이트 닫기
+    }
+
     // 공정 모듈. 슬롯 게이트 1개 + 진공 챔버 + 히터 + 가스 밸브 N개.
-    // Running은 먼저 진공까지 펌핑한 뒤, 공정 요청(RequestProcess)을 기다렸다가 레시피대로 공정을 돌린다.
-    // 웨이퍼 유무와 게이트 여닫기 요청(TM 핸드셰이크)은 시퀀스 엔진 단계에서 들어온다.
+    // Running은 먼저 진공까지 펌핑한 뒤, 외부 요청을 기다렸다가 한 번에 하나씩 처리한다. 요청은 장비 계층(ClusterTool)이 낸다.
     public sealed class ProcessChamber : ModuleBase
     {
         #region Fields
@@ -15,6 +22,7 @@ namespace FabStack.Cluster
         private readonly IHeater heater;
         private readonly IReadOnlyList<IValve> gasValves;
         private readonly OnDelayTimer holdTimer;
+        private ProcessChamberRequest request;
         private ProcessRecipe? recipe;
         private bool pumping;
         #endregion
@@ -24,9 +32,12 @@ namespace FabStack.Cluster
         public VacuumChamber Chamber => chamber;
         public IHeater Heater => heater;
         public IReadOnlyList<IValve> GasValves => gasValves;
+        public ProcessChamberRequest Request => request;        // 처리 중인 요청
         public ProcessRecipe? Recipe => recipe;                 // 처리 중인 레시피. 없으면 null
-        public bool ProcessRequested => recipe is not null;
+        public bool ProcessRequested => request == ProcessChamberRequest.Process;
+        public bool Busy => pumping || request != ProcessChamberRequest.None;
         public int ProcessCount { get; private set; }           // 정상 완료한 공정 횟수
+        public Wafer? Wafer { get; set; }                       // 안에 있는 웨이퍼. 장비 계층이 이송 완료 시 옮겨 적는다
         #endregion
 
         #region Constructor
@@ -47,7 +58,7 @@ namespace FabStack.Cluster
             foreach (IValve gas in gasValves)
                 AddComponent(gas);
 
-            // 게이트 인터락 (TM 쪽 조건은 조립 코드의 ClusterInterlocks.ConnectGate가 추가)
+            // 게이트 인터락 (TM 쪽 조건은 ClusterInterlocks.ConnectGate가 추가)
             gate.OpenPermissive.AddCondition(() => chamber.IsAtVacuum, "진공 아님");
             gate.OpenPermissive.AddCondition(() => chamber.VentValve.State == ValveState.Closed, $"{chamber.VentValve.Name} 열림");
             gate.OpenPermissive.AddCondition(() => GasClosed, "가스 밸브 열림");
@@ -61,8 +72,8 @@ namespace FabStack.Cluster
             chamber.VentValve.OpenPermissive.AddCondition(() => gate.State == ValveState.Closed, $"{gate.Name} 열림");
             chamber.VentValve.OpenPermissive.AddCondition(() => GasClosed, "가스 밸브 열림");
 
-            // 펌핑 중이거나 공정 요청이 있을 때만 Running, 없으면 Idle
-            StateMachine.RunningCondition.AddCondition(() => pumping || ProcessRequested, "요청 없음");
+            // 펌핑 중이거나 요청이 있을 때만 Running, 없으면 Idle
+            StateMachine.RunningCondition.AddCondition(() => Busy, "요청 없음");
         }
         #endregion
 
@@ -77,19 +88,32 @@ namespace FabStack.Cluster
             }
         }
 
-        // 즉시 bool. 완료는 ProcessRequested가 false로 돌아오고 ProcessCount가 늘어난 것으로 확인
-        public bool RequestProcess(ProcessRecipe request)
+        // 요청은 전부 즉시 bool. 한 번에 하나만 받는다.
+        // 공정 완료는 ProcessRequested가 false로 돌아오고 ProcessCount가 늘어난 것으로 확인
+        public bool RequestProcess(ProcessRecipe requested)
+        {
+            if (requested.GasOpen.Count != gasValves.Count) return false;
+            if (!Accept(ProcessChamberRequest.Process)) return false;
+
+            recipe = requested;
+            return true;
+        }
+
+        public bool RequestOpenGate() => Accept(ProcessChamberRequest.OpenGate);
+        public bool RequestCloseGate() => Accept(ProcessChamberRequest.CloseGate);
+
+        private bool Accept(ProcessChamberRequest requested)
         {
             if (State is not (OperationState.Idle or OperationState.Running)) return false;
-            if (ProcessRequested) return false;
-            if (request.GasOpen.Count != gasValves.Count) return false;
+            if (request != ProcessChamberRequest.None) return false;
 
-            recipe = request;
+            request = requested;
             return true;
         }
 
         private bool ClearAll()
         {
+            request = ProcessChamberRequest.None;
             recipe = null;
             pumping = false;
             holdTimer.Stop();
@@ -112,6 +136,29 @@ namespace FabStack.Cluster
         {
             foreach (IValve gas in gasValves)
                 yield return new Step($"{gas.Name} 닫기", Action: gas.Close, Until: () => gas.State == ValveState.Closed);
+        }
+
+        // 게이트 닫기 → 승온 → 레시피 가스 열기 → 유지 → 가스 닫기. 히터는 다음 웨이퍼를 위해 켠 채로 둔다
+        private IEnumerable<Step> Process(ProcessRecipe current)
+        {
+            yield return new Step($"{gate.Name} 닫기", Action: gate.Close, Until: () => gate.State == ValveState.Closed);
+            yield return new Step($"{heater.Name} 승온", Action: () => heater.On(current.Temperature),
+                                  Until: () => heater.State == HeaterState.AtTarget, Timeout: current.RampTimeout);
+
+            for (int i = 0; i < gasValves.Count; i++)
+            {
+                if (!current.GasOpen[i]) continue;
+                IValve gas = gasValves[i];
+                yield return new Step($"{gas.Name} 열기", Action: gas.Open, Until: () => gas.State == ValveState.Opened);
+            }
+
+            yield return new Step("공정 유지", Action: BeginHold, Until: () => holdTimer.ElapsedTime() >= current.HoldTime);
+            holdTimer.Stop();
+
+            foreach (Step step in CloseGases()) yield return step;
+
+            ProcessCount++;
+            recipe = null;
         }
 
         protected override IEnumerable<Step> Aborting()
@@ -141,31 +188,23 @@ namespace FabStack.Cluster
 
             while (!StopRequested)
             {
-                yield return new Step("공정 요청 대기", Until: () => ProcessRequested || StopRequested);
-                if (!ProcessRequested) yield break;
+                yield return new Step("요청 대기", Until: () => request != ProcessChamberRequest.None || StopRequested);
+                if (request == ProcessChamberRequest.None) yield break;
 
-                // 공정을 시작하면 Stop이 와도 끝까지 진행한다
-                ProcessRecipe current = recipe!;
-
-                yield return new Step($"{gate.Name} 닫기", Action: gate.Close, Until: () => gate.State == ValveState.Closed);
-                yield return new Step($"{heater.Name} 승온", Action: () => heater.On(current.Temperature),
-                                      Until: () => heater.State == HeaterState.AtTarget, Timeout: current.RampTimeout);
-
-                for (int i = 0; i < gasValves.Count; i++)
+                // 받은 요청은 Stop이 와도 끝까지 처리한다
+                switch (request)
                 {
-                    if (!current.GasOpen[i]) continue;
-                    IValve gas = gasValves[i];
-                    yield return new Step($"{gas.Name} 열기", Action: gas.Open, Until: () => gas.State == ValveState.Opened);
+                    case ProcessChamberRequest.Process:
+                        foreach (Step step in Process(recipe!)) yield return step;
+                        break;
+                    case ProcessChamberRequest.OpenGate:
+                        yield return new Step($"{gate.Name} 열기", Action: gate.Open, Until: () => gate.State == ValveState.Opened);
+                        break;
+                    case ProcessChamberRequest.CloseGate:
+                        yield return new Step($"{gate.Name} 닫기", Action: gate.Close, Until: () => gate.State == ValveState.Closed);
+                        break;
                 }
-
-                yield return new Step("공정 유지", Action: BeginHold, Until: () => holdTimer.ElapsedTime() >= current.HoldTime);
-                holdTimer.Stop();
-
-                foreach (Step step in CloseGases()) yield return step;
-
-                // 히터는 다음 웨이퍼를 위해 켠 채로 둔다. 끄는 것은 Homing/Aborting
-                ProcessCount++;
-                recipe = null;
+                request = ProcessChamberRequest.None;
             }
         }
         #endregion
