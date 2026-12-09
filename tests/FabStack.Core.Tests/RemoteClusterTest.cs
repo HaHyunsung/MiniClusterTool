@@ -1,0 +1,167 @@
+﻿using System;
+using System.Linq;
+using FabStack.Core;
+using FabStack.Cluster;
+using FabStack.Cluster.Infrastructure;
+
+namespace FabStack.Core.Tests
+{
+    // 가상 장비 쪽(모의 장치 + SimDeviceHost)과 제어기 쪽(RemoteEquipment + 원격 장치 + 모듈 + 장비)을
+    // 메모리 통로로 이어 통신 경로 전체를 검증한다. 소켓만 빠져 있고 메시지는 실제와 같이 직렬화된다.
+    // 스캔 순서: 모의 장치 → SimDeviceHost → RemoteEquipment → 원격 장치 → 모듈 → 장비
+    public class RemoteClusterTest
+    {
+        #region Fields
+        private static readonly TimeSpan Scan = TimeSpan.FromMilliseconds(10);
+
+        private readonly FakeClock clock = new();
+        private readonly FakeScanCycle scanCycle;
+        private readonly LoopbackLink.Wire wire;
+        private readonly SimCluster sim;
+        private readonly RemoteEquipment equipment;
+        private readonly ClusterDevices devices;
+        private readonly ClusterTool tool;
+        #endregion
+
+        #region Constructor
+        public RemoteClusterTest()
+        {
+            scanCycle = new FakeScanCycle(clock, Scan);
+            (LoopbackLink controllerEnd, LoopbackLink equipmentEnd, LoopbackLink.Wire wire) = LoopbackLink.CreatePair();
+            this.wire = wire;
+
+            sim = new SimCluster(SimTimings.Demo, chamberCount: 2, clock, scanCycle);
+            _ = new SimDeviceHost(sim, equipmentEnd, reportPeriod: TimeSpan.FromMilliseconds(50), clock, scanCycle);
+
+            equipment = new RemoteEquipment(controllerEnd, linkTimeout: TimeSpan.FromSeconds(1), clock, scanCycle);
+            devices = RemoteCluster.Create(equipment, chamberCount: 2, deviceTimeout: TimeSpan.FromSeconds(5), clock, scanCycle);
+
+            ClusterSettings settings = new ClusterSettings(
+                Setpoints: new VacuumSetpoints(VacuumLimit: 0.1, AtmosphereLimit: 750,
+                                               PumpDownTimeout: TimeSpan.FromSeconds(10), VentTimeout: TimeSpan.FromSeconds(10)),
+                ModuleTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(5)),
+                ToolTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(10)),
+                Recipe: new ProcessRecipe("Test", Temperature: 200, GasOpen: new[] { true, false, true },
+                                          HoldTime: TimeSpan.FromSeconds(1), RampTimeout: TimeSpan.FromSeconds(10)),
+                WaferCount: 3);
+            tool = ClusterBuilder.Build(devices, settings, new ModeSelector(OperationMode.Auto), clock, scanCycle);
+        }
+        #endregion
+
+        #region Methods
+        private void RunUntil(Func<bool> condition, TimeSpan max)
+        {
+            TimeSpan elapsed = TimeSpan.Zero;
+            while (!condition() && elapsed < max)
+            {
+                scanCycle.RunScans(Scan);
+                elapsed += Scan;
+            }
+            Assert.True(condition(),
+                $"조건 미충족. Connected={equipment.Connected}, Tool={tool.State}/{tool.CurrentStep?.Name}, " +
+                $"LL={tool.LoadLock.State}/{tool.LoadLock.CurrentStep?.Name}, TM={tool.TransferModule.State}/{tool.TransferModule.CurrentStep?.Name}, " +
+                $"Fault={tool.Fault}");
+        }
+
+        // 첫 상태 보고를 받고, 접속 전에 걸려 있던 통신 단절 Fault를 해제한다
+        private void Connect()
+        {
+            RunUntil(() => equipment.Connected, TimeSpan.FromSeconds(1));
+            tool.ClearFault();
+            scanCycle.RunScans(TimeSpan.FromMilliseconds(100));
+            Assert.Null(tool.Fault);
+        }
+
+        private void StartTool()
+        {
+            Connect();
+            Assert.True(tool.Abort());
+            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(10));
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));
+            Assert.True(tool.Run());
+        }
+
+        [Fact]
+        public void NotConnected_DevicesAreLinkDown_AndRejectCommands()
+        {
+            wire.Connected = false;                                     // 한 번도 접속하지 못한 상태
+            scanCycle.RunScans(Scan);
+
+            IValve vent = devices.LoadLock.Vacuum.VentValve;
+            Assert.NotNull(vent.Fault);
+            Assert.Equal(RemoteFault.LinkDown, vent.Fault.Code);
+            Assert.Equal(ValveState.Unknown, vent.State);
+            Assert.False(vent.Open());
+            Assert.True(double.IsNaN(devices.LoadLock.Vacuum.Pressure.Value));
+        }
+
+        [Fact]
+        public void RemoteValve_Open_ShowsOpeningAtOnce_ThenOpenedFromReport()
+        {
+            Connect();
+            IValve vent = devices.LoadLock.Vacuum.VentValve;
+            Assert.Equal(ValveState.Closed, vent.State);
+
+            Assert.True(vent.Open());
+            Assert.Equal(ValveState.Opening, vent.State);               // 응답 전에도 바로 동작 중으로 보인다
+            Assert.False(vent.StandStill);
+
+            RunUntil(() => vent.State == ValveState.Opened, TimeSpan.FromSeconds(2));
+            Assert.Equal(ValveState.Opened, sim.Valves["LL.Vent"].State);
+            Assert.Null(vent.Fault);
+        }
+
+        [Fact]
+        public void ThreeWafers_AllProcessed_ThroughLink()
+        {
+            StartTool();
+
+            RunUntil(() => tool.Cassette.IsComplete && tool.State == OperationState.Idle, TimeSpan.FromSeconds(300));
+
+            Assert.Equal(3, tool.Cassette.Wafers.Count(w => w.State == WaferState.Processed));
+            Assert.Null(tool.Fault);
+        }
+
+        [Fact]
+        public void SimValveNoResponse_ReportedFaultReachesController_ToolAborts()
+        {
+            StartTool();
+            RunUntil(() => tool.ProcessChambers[0].ProcessRequested, TimeSpan.FromSeconds(60));
+            sim.Valves["LL.Vent"].RespondsToCommand = false;            // 둘째 웨이퍼 투입 때 LL 벤트가 응답하지 않는다
+
+            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(60));
+
+            Assert.NotNull(tool.Fault);
+            Assert.Equal("LL.Vent", tool.Fault.Source);
+            Assert.Equal(RemoteFault.DeviceReported, tool.Fault.Code);
+            Assert.Contains("OpenTimeout", tool.Fault.Message);
+        }
+
+        [Fact]
+        public void LinkLost_AllModulesAbort_AfterReconnectAndClear_HomeWorks()
+        {
+            StartTool();
+            RunUntil(() => tool.ProcessChambers[0].ProcessRequested, TimeSpan.FromSeconds(60));
+
+            wire.Connected = false;
+            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(30));
+
+            Assert.False(equipment.Connected);
+            Assert.NotNull(tool.Fault);
+            Assert.Equal(RemoteFault.LinkDown, tool.Fault.Code);
+            Assert.Equal(OperationState.Aborted, tool.LoadLock.State);
+            Assert.Equal(OperationState.Aborted, tool.TransferModule.State);
+            Assert.All(tool.ProcessChambers, pm => Assert.Equal(OperationState.Aborted, pm.State));
+            Assert.False(tool.Home());                                  // 끊긴 동안에는 기동할 수 없다
+
+            wire.Connected = true;
+            Connect();
+
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));
+            Assert.Null(tool.Fault);
+        }
+        #endregion
+    }
+}

@@ -39,6 +39,7 @@ namespace FabStack.Cluster.Simulation
         private readonly IScanCycle scanCycle;
         private readonly Dictionary<string, SimValve> valves = new();
         private readonly Dictionary<string, SimPump> pumps = new();
+        private readonly Dictionary<string, SimAnalogSensor> sensors = new();
         private readonly Dictionary<string, SimVacuumModel> vacuumModels = new();
         private readonly Dictionary<string, SimHeater> heaters = new();
         #endregion
@@ -48,6 +49,7 @@ namespace FabStack.Cluster.Simulation
         public SimRobot Robot { get; }
         public IReadOnlyDictionary<string, SimValve> Valves => valves;                  // 키: 장치 이름 (예: "LL.Vent")
         public IReadOnlyDictionary<string, SimPump> Pumps => pumps;                     // 키: 장치 이름 (예: "LL.Pump")
+        public IReadOnlyDictionary<string, SimAnalogSensor> Sensors => sensors;         // 키: 장치 이름 (예: "LL.Pressure")
         public IReadOnlyDictionary<string, SimVacuumModel> VacuumModels => vacuumModels;// 키: 챔버 이름 (예: "LL")
         public IReadOnlyDictionary<string, SimHeater> Heaters => heaters;               // 키: 챔버 이름 (예: "PM1")
         #endregion
@@ -99,6 +101,7 @@ namespace FabStack.Cluster.Simulation
             SimValve pumpValve = Valve($"{chamberName}.PumpValve");
             SimValve ventValve = Valve($"{chamberName}.Vent");
             SimAnalogSensor pressure = new SimAnalogSensor($"{chamberName}.Pressure", AtmPressure, -1, 1000, scanCycle);
+            sensors.Add(pressure.Name, pressure);
 
             vacuumModels.Add(chamberName, new SimVacuumModel(pressure, pump, pumpValve, ventValve,
                                                              timings.PumpRate, timings.VentRate, BasePressure, AtmPressure,

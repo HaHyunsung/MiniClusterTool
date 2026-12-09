@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\FabStack.Core\FabStack.Core.csproj" />
     <ProjectReference Include="..\FabStack.Cluster.Domain\FabStack.Cluster.Domain.csproj" />
+    <ProjectReference Include="..\FabStack.Cluster.Infrastructure\FabStack.Cluster.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>
