@@ -86,13 +86,49 @@ namespace FabStack.Core.Tests
             Assert.Equal("PM1.Gas1", Assert.Single(alarms.Active).Source);
             Assert.Equal("PM1.Heater", Assert.Single(log.Cleared).Source);
         }
+
+        // 원인이 하나인 Fault(통신 단절처럼 장치마다 생기는 것)는 알람 한 건으로 모은다
+        [Fact]
+        public void AlarmOf_GroupsFaultsWithOneCause_IntoSingleAlarm()
+        {
+            FakeScanCycle cycle = new FakeScanCycle(clock, Scan);
+            DeviceHolder holder = new DeviceHolder("PM1", new[] { valve, heater }, new ModeSelector(OperationMode.Auto),
+                                                   new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(1)), clock, cycle);
+            CapturingLog grouped = new CapturingLog();
+            AlarmManager manager = new AlarmManager(
+                new IFaultSource[] { holder }, _ => AlarmSeverity.Fatal, grouped, clock, cycle,
+                alarmOf: fault => fault.Code is TestFault.LinkDown ? new Fault("TCP", TestFault.LinkDown, "통신 단절") : fault);
+
+            valve.Fault = new Fault("PM1.Gas1", TestFault.LinkDown, "PM1.Gas1 통신 단절");
+            heater.Fault = new Fault("PM1.Heater", TestFault.LinkDown, "PM1.Heater 통신 단절");
+            cycle.RunScans(Scan * 2);
+
+            Alarm alarm = Assert.Single(manager.Active);
+            Assert.Equal("TCP", alarm.Source);
+            Assert.Equal("TestFault.LinkDown", alarm.Code);
+            Assert.Single(grouped.Raised);
+            Assert.NotNull(heater.Fault);                               // 장치의 Fault는 그대로다
+
+            valve.Fault = null;                                         // 하나라도 남아 있으면 알람은 유지
+            holder.ClearFault();
+            heater.Fault = new Fault("PM1.Heater", TestFault.LinkDown, "PM1.Heater 통신 단절");
+            cycle.RunScans(Scan);
+            Assert.Single(manager.Active);
+            Assert.Empty(grouped.Cleared);
+
+            holder.ClearFault();                                        // 전부 사라지면 해제
+            cycle.RunScans(Scan);
+            Assert.Empty(manager.Active);
+            Assert.Equal(alarm.Id, Assert.Single(grouped.Cleared).Id);
+        }
         #endregion
 
         #region Test types
         private enum TestFault
         {
             NoResponse,
-            Overheat
+            Overheat,
+            LinkDown
         }
 
         // 하위 장치만 들고 있는 모듈

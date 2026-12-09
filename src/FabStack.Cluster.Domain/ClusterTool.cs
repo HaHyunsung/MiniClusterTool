@@ -97,8 +97,10 @@ namespace FabStack.Cluster
             pm.Wafer is not null && pm.Wafer.State == WaferState.Processing && pm.ProcessCount > processBaselines[pm];
 
         // 대기 스텝. 장비가 Fault 상태가 되면 기다리던 것을 놓는다(그 뒤 처리는 Running이 한다)
-        private Step WaitFor(string name, Func<bool> condition) =>
-            new Step(name, Until: () => condition() || Halted);
+        // then: 조건이 충족된 그 스캔에 할 일(웨이퍼 장부 옮겨 적기). Fault로 놓은 경우에는 하지 않는다
+        private Step WaitFor(string name, Func<bool> condition, Action? then = null) =>
+            new Step(name, Until: () => condition() || Halted,
+                     Then: then is null ? null : () => { if (!Halted) then(); });
 
         private void MarkProcessed()
         {
@@ -128,9 +130,12 @@ namespace FabStack.Cluster
                                                          && pm.Gate.State == ValveState.Opened && !pm.Busy);
 
             yield return new Step($"{loadLock.Name} → {pm.Name} 이송 요청", Action: () => transferModule.RequestTransfer(loadLockStation, station));
-            yield return WaitFor("이송 완료 대기", () => !transferModule.Busy);
-            pm.Wafer = loadLock.Wafer;
-            loadLock.Wafer = null;
+            // 장부는 이송이 끝난 그 스캔에 옮겨 적는다. 다음 스캔으로 미루면 웨이퍼가 잠깐 출발지에 있는 것으로 보인다
+            yield return WaitFor("이송 완료 대기", () => !transferModule.Busy, then: () =>
+            {
+                pm.Wafer = loadLock.Wafer;
+                loadLock.Wafer = null;
+            });
 
             // 게이트를 닫고 공정 시작. 공정이 끝나기를 여기서 기다리지 않는다
             yield return new Step($"{pm.Name} 게이트 닫기 요청", Action: pm.RequestCloseGate);
@@ -155,9 +160,11 @@ namespace FabStack.Cluster
                                                          && pm.Gate.State == ValveState.Opened && !pm.Busy);
 
             yield return new Step($"{pm.Name} → {loadLock.Name} 이송 요청", Action: () => transferModule.RequestTransfer(station, loadLockStation));
-            yield return WaitFor("이송 완료 대기", () => !transferModule.Busy);
-            loadLock.Wafer = pm.Wafer;
-            pm.Wafer = null;
+            yield return WaitFor("이송 완료 대기", () => !transferModule.Busy, then: () =>
+            {
+                loadLock.Wafer = pm.Wafer;
+                pm.Wafer = null;
+            });
 
             // 대기측: LL에서 카세트로. RequestOpenAtmGate가 진공측 닫기 → 벤트 → 대기측 열기를 한다
             yield return new Step($"{pm.Name} 게이트 닫기 요청", Action: pm.RequestCloseGate);

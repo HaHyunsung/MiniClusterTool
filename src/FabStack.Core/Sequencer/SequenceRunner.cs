@@ -71,8 +71,10 @@ namespace FabStack.Core
             // 2) 완료 확인 — 꺼낸 스캔이든 진행 중이든 매 스캔. 다음 스텝은 다음 스캔에 꺼낸다
             if (Current.Until is null || Current.Until())
             {
+                Step done = Current;
                 Current = null;
                 timer.Stop();
+                done.Then?.Invoke();
                 return null;
             }
 

@@ -1,0 +1,122 @@
+﻿using System;
+using System.Threading.Tasks;
+using FabStack.Core;
+
+namespace FabStack.Cluster.Infrastructure
+{
+    // 제어기 실행 설정. 값을 주지 않으면 데모 기본값
+    public sealed record RuntimeOptions(
+        string Host = "127.0.0.1",
+        int Port = 15000,
+        string DatabasePath = "cluster.db",
+        string RecipeName = "Demo",
+        int ChamberCount = 2,
+        int WaferCount = 10);
+
+    // 제어기 한 벌의 조립과 기동·정지. 콘솔 제어기와 WPF 제어기가 같이 쓴다.
+    //
+    // 조립 순서 = 스캔 순서: 통신 창구 → 원격 장치 → 모듈 → 장비 → 알람.
+    // 생성자는 조립만 하고, Start()가 통신과 스캔을 시작한다.
+    // 스캔이 돌기 시작한 뒤에는 Tool·Mode·Alarms·Equipment를 반드시 ScanCycle.Invoke 안에서만 만진다.
+    public sealed class ClusterRuntime : IAsyncDisposable
+    {
+        #region Fields
+        public const string LinkAlarmSource = "TCP";
+
+        private static readonly TimeSpan Retention = TimeSpan.FromDays(90);
+
+        private readonly TcpClientLink link;
+        private readonly SqliteHistoryWriter history;
+        #endregion
+
+        #region Properties
+        public RuntimeOptions Options { get; }
+        public PeriodicScanCycle ScanCycle { get; }
+        public RemoteEquipment Equipment { get; }
+        public ModeSelector Mode { get; }
+        public ClusterTool Tool { get; }
+        public AlarmManager Alarms { get; }
+        public ProcessRecipe Recipe { get; }
+        public SqliteDatabase Database { get; }
+        public SqliteRecipeRepository Recipes { get; }
+        public SqliteHistoryQueries Queries { get; }
+        #endregion
+
+        #region Constructor
+        public ClusterRuntime(RuntimeOptions options)
+        {
+            Options = options;
+            SystemClock clock = new SystemClock();
+
+            // 0. DB: 스키마·정리 → 레시피 읽기(없으면 기본 레시피를 1버전으로 저장)
+            Database = new SqliteDatabase(options.DatabasePath);
+            Database.Initialize(clock.Now, Retention);
+            Recipes = new SqliteRecipeRepository(Database, clock);
+            Recipe = Recipes.GetLatest(options.RecipeName)
+                     ?? Recipes.SaveNewVersion(new ProcessRecipe(options.RecipeName, Temperature: 200, GasOpen: new[] { true, false, true },
+                                                                 HoldTime: TimeSpan.FromSeconds(5), RampTimeout: TimeSpan.FromSeconds(15)));
+            Queries = new SqliteHistoryQueries(Database, Recipes);
+            history = new SqliteHistoryWriter(Database);
+
+            // 1. 조립
+            ScanCycle = new PeriodicScanCycle(TimeSpan.FromMilliseconds(10));
+
+            link = new TcpClientLink(options.Host, options.Port, idleTimeout: TimeSpan.FromSeconds(3), retryDelay: TimeSpan.FromSeconds(1));
+            Equipment = new RemoteEquipment(link, linkTimeout: TimeSpan.FromSeconds(3), clock, ScanCycle);
+
+            ClusterDevices devices = RemoteCluster.Create(Equipment, options.ChamberCount, deviceTimeout: TimeSpan.FromSeconds(5), clock, ScanCycle);
+
+            ClusterSettings settings = new ClusterSettings(
+                Setpoints: new VacuumSetpoints(VacuumLimit: 0.1, AtmosphereLimit: 750,
+                                               PumpDownTimeout: TimeSpan.FromSeconds(20), VentTimeout: TimeSpan.FromSeconds(20)),
+                ModuleTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(5)),
+                ToolTimeouts: new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(10)),
+                Recipe: Recipe,
+                WaferCount: options.WaferCount,
+                CassetteId: $"CST-{DateTime.Now:yyyyMMdd-HHmmss}");
+
+            Mode = new ModeSelector(OperationMode.Auto);
+            Tool = ClusterBuilder.Build(devices, settings, Mode, clock, ScanCycle, history);
+            Alarms = new AlarmManager(new IFaultSource[] { Tool }, SeverityOf, history, clock, ScanCycle, AlarmOf);
+
+            ScanCycle.Register(StartupScan);
+        }
+        #endregion
+
+        #region Methods
+        // 조립이 끝난 뒤에 기록 작업, 통신, 스캔을 시작한다
+        public void Start()
+        {
+            history.Start();
+            link.Start();
+            ScanCycle.Start();
+        }
+
+        public async Task StopAsync()
+        {
+            await ScanCycle.StopAsync();
+            await link.StopAsync();
+            await history.StopAsync();
+        }
+
+        public async ValueTask DisposeAsync() => await StopAsync();
+
+        // 켠 직후(None)에는 장비가 어떤 상태로 있는지 모른다. 장비와 통신이 되면 Abort를 한 번 실행해
+        // 안전 상태(밸브 닫힘, 펌프 정지)를 만들고 Aborted에서 시작한다. 그래서 운전자는 Home부터 누르면 된다.
+        // Fault가 걸려 있으면(기동 시 접속 실패 등) 해제된 뒤에 한다
+        private void StartupScan()
+        {
+            if (Tool.State == OperationState.None && Equipment.Connected && Tool.Fault is null)
+                Tool.Abort();
+        }
+
+        // 통신 단절은 장비 전체를 세워야 하므로 Fatal. 나머지는 해당 모듈이 서는 Alarm
+        public static AlarmSeverity SeverityOf(Fault fault) =>
+            fault.Code is RemoteFault.LinkDown ? AlarmSeverity.Fatal : AlarmSeverity.Alarm;
+
+        // 통신이 끊기면 원격 장치마다 LinkDown Fault가 생긴다. 원인은 하나이므로 알람은 한 건으로 모은다
+        public static Fault AlarmOf(Fault fault) =>
+            fault.Code is RemoteFault.LinkDown ? new Fault(LinkAlarmSource, RemoteFault.LinkDown, "장비와 통신 단절") : fault;
+        #endregion
+    }
+}

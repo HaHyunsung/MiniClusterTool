@@ -1,0 +1,259 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using FabStack.Core;
+
+namespace FabStack.Cluster.App
+{
+    // 화면(ViewModel)이 장비를 보는 창구. ViewModel은 장비 객체를 직접 만지지 않고 이것만 쓴다.
+    // 그래서 ViewModel 테스트는 가짜 창구만 있으면 된다
+    public interface IClusterSession
+    {
+        ClusterSnapshot Read();                             // 지금 상태 한 벌
+        CommandResult Execute(ToolCommand command);         // 장비 운전 명령
+        CommandResult Execute(DeviceCommand command);       // 장치 수동 조작
+        CommandResult ChangeMode(OperationMode mode);
+    }
+
+    // 실제 창구. 읽기와 명령을 전부 스캔 사이에 끼워 실행한다(IScanInvoker)
+    public sealed class ClusterSession : IClusterSession
+    {
+        #region Fields
+        private const string NotManualReason = "Manual 모드 아님";
+
+        private readonly ClusterTool tool;
+        private readonly ModeSelector mode;
+        private readonly AlarmManager alarms;
+        private readonly Func<bool> connected;
+        private readonly IScanInvoker invoker;
+        private readonly Dictionary<string, List<DeviceEntry>> devicesByModule = new();    // 키: 모듈 이름
+        private readonly Dictionary<DeviceCommand, ActionEntry> actions = new();
+        #endregion
+
+        #region Constructor
+        // connected: 장비와 통신이 붙어 있는가 (스캔 안에서 불린다)
+        public ClusterSession(ClusterTool tool, ModeSelector mode, AlarmManager alarms, Func<bool> connected, IScanInvoker invoker)
+        {
+            this.tool = tool;
+            this.mode = mode;
+            this.alarms = alarms;
+            this.connected = connected;
+            this.invoker = invoker;
+
+            // 로봇이 드나드는 자리 = TM에 붙은 모듈들
+            List<string> stations = new() { tool.LoadLock.Name };
+            stations.AddRange(tool.ProcessChambers.Select(pm => pm.Name));
+
+            LoadLock ll = tool.LoadLock;
+            Register(ll.Name, Valve(ll.AtmGate), Valve(ll.VacGate));
+            Register(ll.Name, Vacuum(ll.Chamber));
+
+            TransferModule tm = tool.TransferModule;
+            Register(tm.Name, Robot(tm.Robot, stations));
+            Register(tm.Name, Vacuum(tm.Chamber));
+
+            foreach (ProcessChamber pm in tool.ProcessChambers)
+            {
+                Register(pm.Name, Valve(pm.Gate));
+                Register(pm.Name, Vacuum(pm.Chamber));
+                Register(pm.Name, Heater(pm.Heater));
+                Register(pm.Name, pm.GasValves.Select(Valve).ToArray());
+            }
+        }
+        #endregion
+
+        #region Methods
+        public ClusterSnapshot Read() => invoker.Invoke(Capture);
+
+        public CommandResult Execute(ToolCommand command) => invoker.Invoke(() =>
+        {
+            switch (command)
+            {
+                case ToolCommand.ClearFault:
+                    tool.ClearFault();
+                    return new CommandResult(true, "Fault 해제");
+                case ToolCommand.Abort: return Result("Abort", tool.Abort());
+                case ToolCommand.Home: return Result("Home", tool.Home());
+                case ToolCommand.Run: return Result("Run", tool.Run());
+                case ToolCommand.Stop: return Result("사이클 스톱", tool.Stop());
+                default: return new CommandResult(false, $"모르는 명령 {command}");
+            }
+        });
+
+        public CommandResult Execute(DeviceCommand command) => invoker.Invoke(() =>
+        {
+            DeviceCommand key = command with { Target = null };         // Target은 누를 때 정해지는 값이라 키에서 뺀다
+            string title = Title(command);
+            if (!actions.TryGetValue(key, out ActionEntry? action))
+                return new CommandResult(false, $"{title} 거부: 없는 조작");
+
+            IReadOnlyList<string> blocked = action.Blocked();
+            if (blocked.Count > 0)
+                return new CommandResult(false, $"{title} 거부: {string.Join(" | ", blocked)}");
+
+            return action.Execute(command.Target)
+                ? new CommandResult(true, $"{title} 수락")
+                : new CommandResult(false, $"{title} 거부: 장치가 받지 않음");
+        });
+
+        // 모드 변경 규칙은 ModeSelector가 갖고 있다(Manual은 전부 Aborted, Auto는 Aborted/Homed + 정지)
+        public CommandResult ChangeMode(OperationMode target) => invoker.Invoke(() =>
+            mode.Change(target)
+                ? new CommandResult(true, $"{target} 모드")
+                : new CommandResult(false, target == OperationMode.Manual
+                    ? "Manual 전환 거부: 장비가 Aborted 상태여야 함 (Abort 먼저)"
+                    : $"{target} 전환 거부: 장비가 Aborted 또는 Homed 상태이고 장치가 모두 멈춰 있어야 함"));
+
+        private static CommandResult Result(string name, bool accepted) =>
+            new CommandResult(accepted, accepted ? $"{name} 수락" : $"{name} 거부");
+
+        private static string Title(DeviceCommand command) =>
+            command.Station is null ? $"{command.Device} {command.Action}" : $"{command.Device} {command.Action} {command.Station}";
+
+        // 스캔 사이에서 불린다
+        private ClusterSnapshot Capture()
+        {
+            LoadLock ll = tool.LoadLock;
+            TransferModule tm = tool.TransferModule;
+
+            // 이송 중 로봇이 든 웨이퍼: 장부(모듈의 Wafer)는 이송이 끝나야 옮겨 적히므로 그 사이에는 로봇 위에 그린다
+            bool carrying = tm.Robot.HasWafer && tm.Source is not null;
+            Wafer? carried = carrying ? WaferAt(tm.Source!.Name) : null;
+            Wafer? Shown(string module, Wafer? wafer) => carrying && tm.Source!.Name == module ? null : wafer;
+
+            List<SlotSnapshot> slots = new();
+            for (int i = 0; i < tool.Cassette.Wafers.Count; i++)
+                slots.Add(new SlotSnapshot(i + 1, tool.Cassette.Slots[i] is not null, tool.Cassette.Wafers[i].State));
+
+            return new ClusterSnapshot(
+                Connected: connected(),
+                Mode: mode.Mode,
+                Tool: new ToolSnapshot(tool.State, tool.CurrentStep?.Name, Describe(tool.Fault), tool.CanHome, tool.CanRun, tool.CanStop),
+                RecipeName: tool.Recipe.Name,
+                RecipeVersion: tool.Recipe.Version,
+                CassetteId: tool.Cassette.Id,
+                Slots: slots,
+                LoadLock: new LoadLockSnapshot(Module(ll, ll.Chamber, Shown(ll.Name, ll.Wafer)), Gate(ll.AtmGate), Gate(ll.VacGate)),
+                Transfer: new TransferSnapshot(Module(tm, tm.Chamber, carried), tm.Robot.State, tm.Robot.HasWafer,
+                                               tm.Robot.Fault is not null, tm.Robot.Target?.Name),
+                Chambers: tool.ProcessChambers.Select(pm => new ProcessChamberSnapshot(
+                    Module(pm, pm.Chamber, Shown(pm.Name, pm.Wafer)), Gate(pm.Gate), pm.GasValves.Select(Gate).ToList(),
+                    pm.Heater.Temperature, pm.Heater.Target, pm.Heater.State, pm.ProcessRequested, pm.ProcessCount)).ToList(),
+                Alarms: alarms.Active.OrderByDescending(alarm => alarm.Severity).ThenBy(alarm => alarm.RaisedAt).ToList());
+        }
+
+        private Wafer? WaferAt(string module)
+        {
+            if (tool.LoadLock.Name == module) return tool.LoadLock.Wafer;
+            return tool.ProcessChambers.FirstOrDefault(pm => pm.Name == module)?.Wafer;
+        }
+
+        private ModuleSnapshot Module(ModuleBase module, VacuumChamber chamber, Wafer? wafer) =>
+            new ModuleSnapshot(module.Name, module.State, module.CurrentStep?.Name, Describe(module.Fault),
+                               chamber.Pressure, LevelOf(chamber),
+                               chamber.Pump.State, Gate(chamber.PumpValve), Gate(chamber.VentValve), wafer?.Id, wafer?.State,
+                               devicesByModule[module.Name].Select(Device).ToList());
+
+        private static VacuumLevel LevelOf(VacuumChamber chamber) =>
+            double.IsNaN(chamber.Pressure) ? VacuumLevel.Unknown
+            : chamber.IsAtVacuum ? VacuumLevel.HighVacuum : chamber.IsAtAtmosphere ? VacuumLevel.Atmosphere : VacuumLevel.LowVacuum;
+
+        private static GateSnapshot Gate(IValve valve) => new GateSnapshot(valve.Name, valve.State, valve.Fault is not null);
+
+        private static string? Describe(Fault? fault) => fault is null ? null : $"{fault.Source} {fault.Code}: {fault.Message}";
+
+        private static DeviceSnapshot Device(DeviceEntry entry) =>
+            new DeviceSnapshot(entry.Name, entry.Kind, entry.State(), Describe(entry.Fault()),
+                               entry.Actions.Select(action =>
+                               {
+                                   IReadOnlyList<string> blocked = action.Blocked();
+                                   return new DeviceActionSnapshot(action.Command, action.Label, blocked.Count == 0, string.Join(" | ", blocked));
+                               }).ToList());
+        #endregion
+
+        #region Device table
+        // 장치 하나를 화면에 내놓는 방법: 상태 글자, Fault, 조작 목록. 조립할 때 한 번 만들어 둔다
+        private sealed record DeviceEntry(string Name, DeviceKind Kind, Func<string> State, Func<Fault?> Fault, IReadOnlyList<ActionEntry> Actions);
+
+        // 조작 하나: 막힌 이유 목록(비어 있으면 허용)과 실행
+        private sealed record ActionEntry(DeviceCommand Command, string Label, Func<IReadOnlyList<string>> Blocked, Func<double?, bool> Execute);
+
+        private void Register(string module, params DeviceEntry[] entries)
+        {
+            if (!devicesByModule.TryGetValue(module, out List<DeviceEntry>? list))
+                devicesByModule.Add(module, list = new List<DeviceEntry>());
+
+            foreach (DeviceEntry entry in entries)
+            {
+                list.Add(entry);
+                foreach (ActionEntry action in entry.Actions)
+                    actions.Add(action.Command, action);
+            }
+        }
+
+        // 수동 조작 공통 조건(Manual 모드, 장치 Fault 없음) + 장치 인터락(Permissive) + 조작별 추가 조건
+        private ActionEntry Action(IFaultSource device, DeviceCommand command, string label, Permissive? permissive,
+                                   Func<double?, bool> execute, Func<string?>? extra = null) =>
+            new ActionEntry(command, label, () =>
+            {
+                List<string> reasons = new();
+                if (mode.Mode != OperationMode.Manual) reasons.Add(NotManualReason);
+                if (device.Fault is not null) reasons.Add("장치 Fault");
+                if (permissive is not null) reasons.AddRange(permissive.BlockedReasons);
+                if (extra?.Invoke() is string reason) reasons.Add(reason);
+                return reasons;
+            }, execute);
+
+        private DeviceEntry Valve(IValve valve) =>
+            new DeviceEntry(valve.Name, DeviceKind.Valve, () => valve.State.ToString(), () => valve.Fault, new[]
+            {
+                Action(valve, new DeviceCommand(valve.Name, DeviceAction.Open), "Open", valve.OpenPermissive, _ => valve.Open()),
+                Action(valve, new DeviceCommand(valve.Name, DeviceAction.Close), "Close", valve.ClosePermissive, _ => valve.Close())
+            });
+
+        private DeviceEntry Pump(IPump pump) =>
+            new DeviceEntry(pump.Name, DeviceKind.Pump, () => pump.State.ToString(), () => pump.Fault, new[]
+            {
+                Action(pump, new DeviceCommand(pump.Name, DeviceAction.Run), "Run", pump.RunPermissive, _ => pump.Run()),
+                Action(pump, new DeviceCommand(pump.Name, DeviceAction.Stop), "Stop", pump.StopPermissive, _ => pump.Stop())
+            });
+
+        private static DeviceEntry Sensor(IAnalogSensor sensor) =>
+            new DeviceEntry(sensor.Name, DeviceKind.Sensor, () => sensor.Value.ToString("G4"), () => sensor.Fault, Array.Empty<ActionEntry>());
+
+        private DeviceEntry Heater(IHeater heater) =>
+            new DeviceEntry(heater.Name, DeviceKind.Heater,
+                            () => $"{heater.State} {heater.Temperature:F0}℃ (목표 {heater.Target:F0}℃)", () => heater.Fault, new[]
+            {
+                Action(heater, new DeviceCommand(heater.Name, DeviceAction.On), "On", heater.OnPermissive,
+                       target => target is double value && heater.On(value)),
+                Action(heater, new DeviceCommand(heater.Name, DeviceAction.Off), "Off", null, _ => heater.Off())
+            });
+
+        private DeviceEntry Robot(IRobot robot, IReadOnlyList<string> stations)
+        {
+            List<ActionEntry> list = new()
+            {
+                Action(robot, new DeviceCommand(robot.Name, DeviceAction.Home), "Home", robot.HomePermissive, _ => robot.Home())
+            };
+            string? NotReady() => robot.State == RobotState.Ready ? null : "로봇 Ready 아님 (Home 먼저)";
+
+            foreach (string name in stations)
+            {
+                RobotStation station = new RobotStation(name);
+                list.Add(Action(robot, new DeviceCommand(robot.Name, DeviceAction.Pick, name), $"Pick {name}", robot.AccessPermissive(station),
+                                _ => robot.Pick(station), () => NotReady() ?? (robot.HasWafer ? "암에 웨이퍼 있음" : null)));
+                list.Add(Action(robot, new DeviceCommand(robot.Name, DeviceAction.Place, name), $"Place {name}", robot.AccessPermissive(station),
+                                _ => robot.Place(station), () => NotReady() ?? (robot.HasWafer ? null : "암에 웨이퍼 없음")));
+            }
+
+            return new DeviceEntry(robot.Name, DeviceKind.Robot,
+                                   () => robot.State + (robot.HasWafer ? " (웨이퍼 있음)" : "") + (robot.Target is null ? "" : $" → {robot.Target.Name}"),
+                                   () => robot.Fault, list);
+        }
+
+        private DeviceEntry[] Vacuum(VacuumChamber chamber) =>
+            new[] { Pump(chamber.Pump), Valve(chamber.PumpValve), Valve(chamber.VentValve), Sensor(chamber.PressureSensor) };
+        #endregion
+    }
+}

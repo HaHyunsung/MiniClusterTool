@@ -8,11 +8,15 @@ namespace FabStack.Core
     //
     // 장치의 Fault를 모듈이 그대로 물려받으므로(같은 Source·Code) 출처와 코드가 같으면 한 건으로 센다.
     // 감시 대상보다 나중에 만들어야(= 나중에 스캔되어야) 이번 스캔의 Fault를 본다.
+    //
+    // 원인이 하나인데 장치마다 Fault가 생기는 경우(통신 단절 등)는 alarmOf로 한 건으로 모은다.
+    // 장치의 Fault 자체는 그대로 두므로 모듈이 서는 동작은 바뀌지 않는다.
     public sealed class AlarmManager
     {
         #region Fields
         private readonly IReadOnlyList<IFaultSource> roots;
         private readonly Func<Fault, AlarmSeverity> severityOf;
+        private readonly Func<Fault, Fault>? alarmOf;
         private readonly IAlarmLog? log;
         private readonly IClock clock;
         private readonly Dictionary<string, Alarm> active = new();     // 키: Source|Code
@@ -27,11 +31,13 @@ namespace FabStack.Core
 
         #region Constructor
         // severityOf: Fault별 심각도. 장비마다 다르므로 조립할 때 정한다
+        // alarmOf: Fault를 알람으로 남길 모양으로 바꾼다. 여러 Fault가 같은 Source·Code로 바뀌면 알람은 한 건이 된다
         public AlarmManager(IReadOnlyList<IFaultSource> roots, Func<Fault, AlarmSeverity> severityOf, IAlarmLog? log,
-                            IClock clock, IScanCycle scanCycle)
+                            IClock clock, IScanCycle scanCycle, Func<Fault, Fault>? alarmOf = null)
         {
             this.roots = roots;
             this.severityOf = severityOf;
+            this.alarmOf = alarmOf;
             this.log = log;
             this.clock = clock;
 
@@ -45,10 +51,13 @@ namespace FabStack.Core
         private static string KeyOf(Fault fault) => $"{fault.Source}|{CodeOf(fault)}";
 
         // 모듈이면 하위 장치까지 내려가며 Fault를 모은다
-        private static void Collect(IFaultSource source, Dictionary<string, Fault> faults)
+        private void Collect(IFaultSource source, Dictionary<string, Fault> faults)
         {
             if (source.Fault is Fault fault)
+            {
+                if (alarmOf is not null) fault = alarmOf(fault);
                 faults.TryAdd(KeyOf(fault), fault);
+            }
 
             if (source is ModuleBase module)
                 foreach (IFaultSource component in module.Components)

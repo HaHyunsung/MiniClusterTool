@@ -115,9 +115,9 @@ namespace FabStack.Cluster
 
                 // 웨이퍼를 든 뒤에는 Stop이 와도 놓을 때까지 진행한다
                 yield return new Step($"{placeTo.Name} 진입 허용 대기", Until: () => robot.AccessPermissive(placeTo).IsAllowed);
-                yield return new Step($"{placeTo.Name} Place", Action: () => robot.Place(placeTo), Until: () => robot.State == RobotState.Ready);
-
-                ClearRequest();
+                // 요청은 내려놓은 그 스캔에 해제한다. 한 스캔 늦으면 "웨이퍼는 놓았는데 이송 중"인 순간이 밖에 보인다
+                yield return new Step($"{placeTo.Name} Place", Action: () => robot.Place(placeTo), Until: () => robot.State == RobotState.Ready,
+                                      Then: () => ClearRequest());
             }
         }
         #endregion

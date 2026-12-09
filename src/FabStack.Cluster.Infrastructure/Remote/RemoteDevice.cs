@@ -86,7 +86,7 @@ namespace FabStack.Cluster.Infrastructure
             if (!equipment.Connected)
             {
                 pending.Clear();
-                Raise(RemoteFault.LinkDown, "통신 단절");
+                if (equipment.LinkDown) Raise(RemoteFault.LinkDown, "통신 단절");     // 기동 후 첫 접속을 기다리는 동안은 Fault가 아니다
                 return;
             }
 

@@ -18,12 +18,18 @@ namespace FabStack.Cluster.Infrastructure
         private Dictionary<string, DeviceStatus> statuses = new();      // 장치 이름 → 마지막으로 받은 상태
         private DateTimeOffset? lastReceive;
         private DateTimeOffset? lastHeartbeat;
+        private DateTimeOffset? firstScan;                              // 기동 후 첫 스캔 시각 (첫 접속을 기다려 주는 기준)
+        private bool everConnected;
         private int lastId;
         #endregion
 
         #region Properties
         // 연결되어 있고 최근 linkTimeout 안에 무언가 받았는가
         public bool Connected { get; private set; }
+
+        // 통신 단절로 판정했는가: 붙어 있다가 끊겼거나, 기동 후 linkTimeout이 지나도록 한 번도 붙지 못했다.
+        // 기동 직후 접속이 맺어지기 전의 짧은 시간은 단절이 아니다(켜자마자 알람이 뜨지 않게)
+        public bool LinkDown { get; private set; }
         #endregion
 
         #region Events
@@ -58,6 +64,7 @@ namespace FabStack.Cluster.Infrastructure
         private void Scan()
         {
             DateTimeOffset now = clock.Now;
+            firstScan ??= now;
 
             while (link.TryReceive(out LinkMessage? message))
             {
@@ -83,6 +90,8 @@ namespace FabStack.Cluster.Infrastructure
             bool connected = lastReceive is not null && now - lastReceive.Value < linkTimeout;
             if (Connected && !connected) acks.Clear();
             Connected = connected;
+            if (connected) everConnected = true;
+            LinkDown = !connected && (everConnected || now - firstScan.Value >= linkTimeout);
 
             if (link.IsConnected && (lastHeartbeat is null || now - lastHeartbeat.Value >= HeartbeatPeriod))
             {

@@ -10,7 +10,7 @@ namespace FabStack.Cluster.Infrastructure
     //
     // 사용 순서: 장치·모듈·장비를 전부 만든 뒤(생성자들이 Register) Start()를 부른다.
     // 스캔과 외부 명령은 lock 하나로 직렬화한다. UI·통신 스레드는 모듈을 직접 건드리지 말고 Invoke로 감싼다.
-    public sealed class PeriodicScanCycle : IScanCycle, IAsyncDisposable
+    public sealed class PeriodicScanCycle : IScanCycle, IScanInvoker, IAsyncDisposable
     {
         #region Fields
         private readonly List<Action> scans = new();

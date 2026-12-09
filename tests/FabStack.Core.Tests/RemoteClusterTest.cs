@@ -63,11 +63,10 @@ namespace FabStack.Core.Tests
                 $"Fault={tool.Fault}");
         }
 
-        // 첫 상태 보고를 받고, 접속 전에 걸려 있던 통신 단절 Fault를 해제한다
+        // 첫 상태 보고를 받는다. 기동 직후 접속을 기다리는 동안은 통신 단절로 보지 않으므로 Fault가 없어야 한다
         private void Connect()
         {
             RunUntil(() => equipment.Connected, TimeSpan.FromSeconds(1));
-            tool.ClearFault();
             scanCycle.RunScans(TimeSpan.FromMilliseconds(100));
             Assert.Null(tool.Fault);
         }
@@ -86,9 +85,17 @@ namespace FabStack.Core.Tests
         public void NotConnected_DevicesAreLinkDown_AndRejectCommands()
         {
             wire.Connected = false;                                     // 한 번도 접속하지 못한 상태
-            scanCycle.RunScans(Scan);
-
             IValve vent = devices.LoadLock.Vacuum.VentValve;
+
+            // 기동 후 접속 대기 시간(linkTimeout 1초) 안에는 통신 단절이 아니다. 명령만 받지 않는다
+            scanCycle.RunScans(TimeSpan.FromMilliseconds(900));
+            Assert.Null(vent.Fault);
+            Assert.False(equipment.LinkDown);
+            Assert.False(vent.Open());
+
+            // 대기 시간이 지나도록 붙지 못하면 통신 단절
+            scanCycle.RunScans(TimeSpan.FromMilliseconds(200));
+            Assert.True(equipment.LinkDown);
             Assert.NotNull(vent.Fault);
             Assert.Equal(RemoteFault.LinkDown, vent.Fault.Code);
             Assert.Equal(ValveState.Unknown, vent.State);
@@ -155,8 +162,13 @@ namespace FabStack.Core.Tests
             Assert.All(tool.ProcessChambers, pm => Assert.Equal(OperationState.Aborted, pm.State));
             Assert.False(tool.Home());                                  // 끊긴 동안에는 기동할 수 없다
 
+            // 다시 붙어도 Fault는 남아 있다. 운전자가 해제해야 한다
             wire.Connected = true;
-            Connect();
+            RunUntil(() => equipment.Connected, TimeSpan.FromSeconds(1));
+            Assert.NotNull(tool.Fault);
+            tool.ClearFault();
+            scanCycle.RunScans(TimeSpan.FromMilliseconds(100));
+            Assert.Null(tool.Fault);
 
             Assert.True(tool.Home());
             RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(30));

@@ -15,14 +15,15 @@ namespace FabStack.Cluster.Simulation
         double VentRate,                // 초당 승압량
         double HeaterRampRate)          // 초당 승온량
     {
-        // 사람이 보기 좋은 속도 (실시간 데모용)
+        // 사람이 눈으로 따라갈 수 있는 속도 (실시간 데모용).
+        // 펌핑·벤트 한 번이 약 4초(760 Torr / 200), 히터 승온이 약 3.5초(175도 / 50)
         public static SimTimings Demo { get; } = new(
             ScanPeriod: TimeSpan.FromMilliseconds(10),
-            ValveTime: TimeSpan.FromMilliseconds(300),
-            PumpTime: TimeSpan.FromMilliseconds(500),
-            RobotTime: TimeSpan.FromMilliseconds(800),
+            ValveTime: TimeSpan.FromMilliseconds(600),
+            PumpTime: TimeSpan.FromSeconds(1),
+            RobotTime: TimeSpan.FromSeconds(2),
             DeviceTimeout: TimeSpan.FromSeconds(3),
-            PumpRate: 500, VentRate: 500, HeaterRampRate: 100);
+            PumpRate: 200, VentRate: 200, HeaterRampRate: 50);
     }
 
     // 미니 클러스터 툴(LL 1 + TM 1 + PM N)의 모의 장치 한 벌.

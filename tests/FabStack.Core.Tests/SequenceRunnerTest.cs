@@ -36,6 +36,33 @@ namespace FabStack.Core.Tests
             yield return new Step("A", Action: () => false);
         }
 
+        // Then은 스텝이 끝난 바로 그 Advance(스캔)에서 한 번만 불린다. 타임아웃으로 끝난 스텝에서는 불리지 않는다
+        [Fact]
+        public void Advance_Then_RunsOnceInTheScanTheStepCompletes()
+        {
+            int thenCount = 0;
+            IEnumerable<Step> Sequence()
+            {
+                yield return new Step("A", Until: () => done, Then: () => thenCount++);
+                yield return new Step("B", Until: () => false, Timeout: TimeSpan.FromSeconds(1), Then: () => thenCount += 10);
+            }
+
+            runner.Start(Sequence());
+            runner.Advance(hold: false);
+            runner.Advance(hold: false);
+            Assert.Equal(0, thenCount);                       // 아직 진행 중
+
+            done = true;
+            runner.Advance(hold: false);
+            Assert.Equal(1, thenCount);                       // 끝난 그 Advance에서
+            Assert.Null(runner.Current);
+
+            runner.Advance(hold: false);                      // B 꺼냄
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.NotNull(runner.Advance(hold: false));      // B 타임아웃
+            Assert.Equal(1, thenCount);
+        }
+
         [Fact]
         public void Advance_ImmediateSteps_OneStepPerAdvance()
         {
