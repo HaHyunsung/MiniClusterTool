@@ -98,6 +98,19 @@ namespace FabStack.Cluster.Infrastructure
             await history.StopAsync();
         }
 
+        // 기본 공정: 가스 1 → 가스 3 → 가스 2 → 가스 3 을 2초씩 (원료 → 퍼지 → 반응 → 퍼지 한 사이클 모양)
+        private static IReadOnlyList<ProcessStep> DemoSteps()
+        {
+            TimeSpan each = TimeSpan.FromSeconds(2);
+            return new[]
+            {
+                new ProcessStep(new[] { true, false, false }, each),
+                new ProcessStep(new[] { false, false, true }, each),
+                new ProcessStep(new[] { false, true, false }, each),
+                new ProcessStep(new[] { false, false, true }, each)
+            };
+        }
+
         public async ValueTask DisposeAsync() => await StopAsync();
 
         // 처음 실행한 DB에는 레시피가 없다. 바로 돌려 볼 수 있게 기본 Process 레시피와,
@@ -105,8 +118,7 @@ namespace FabStack.Cluster.Infrastructure
         private void SeedRecipes(RuntimeOptions options)
         {
             if (Recipes.GetLatest(options.RecipeName) is null)
-                Recipes.SaveNewVersion(new ProcessRecipe(options.RecipeName, Temperature: 200, GasOpen: new[] { true, false, true },
-                                                         HoldTime: TimeSpan.FromSeconds(5), RampTimeout: TimeSpan.FromSeconds(15)));
+                Recipes.SaveNewVersion(new ProcessRecipe(options.RecipeName, Temperature: 200, Steps: DemoSteps(), RampTimeout: TimeSpan.FromSeconds(15)));
 
             if (LotRecipes.GetNames().Count == 0)
                 LotRecipes.SaveNewVersion(new LotRecipe(options.LotRecipeName,

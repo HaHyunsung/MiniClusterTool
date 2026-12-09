@@ -25,6 +25,39 @@ namespace FabStack.Cluster.App.ViewModels
         #endregion
     }
 
+    // Process 레시피의 스텝 한 줄: 유지 시간 + 가스 밸브별 열림. 줄을 지우거나 위아래로 옮기는 버튼도 줄이 가진다
+    public sealed class ProcessStepRowViewModel : ObservableObject
+    {
+        #region Fields
+        private int number;
+        private double seconds;
+        #endregion
+
+        #region Properties
+        public int Number { get => number; set => SetProperty(ref number, value); }         // 1부터. 순서가 바뀌면 다시 매긴다
+        public double Seconds { get => seconds; set => SetProperty(ref seconds, value); }
+        public ObservableCollection<GasItemViewModel> Gases { get; } = new();
+        public RelayCommand MoveUpCommand { get; }
+        public RelayCommand MoveDownCommand { get; }
+        public RelayCommand RemoveCommand { get; }
+        #endregion
+
+        #region Constructor
+        // move: (이 줄, -1 위로 / +1 아래로), remove: 이 줄 지우기. 목록을 가진 RecipeViewModel이 처리한다
+        public ProcessStepRowViewModel(double seconds, IReadOnlyList<string> gasNames, IReadOnlyList<bool> gasOpen,
+                                       Action<ProcessStepRowViewModel, int> move, Action<ProcessStepRowViewModel> remove)
+        {
+            this.seconds = seconds;
+            for (int i = 0; i < gasNames.Count; i++)
+                Gases.Add(new GasItemViewModel(gasNames[i]) { IsOpen = i < gasOpen.Count && gasOpen[i] });
+
+            MoveUpCommand = new RelayCommand(() => move(this, -1));
+            MoveDownCommand = new RelayCommand(() => move(this, +1));
+            RemoveCommand = new RelayCommand(() => remove(this));
+        }
+        #endregion
+    }
+
     // Lot 레시피의 슬롯 한 줄: 웨이퍼 유무, Process 레시피, 챔버.
     // 고를 수 있는 값 목록(ProcessChoices, ChamberChoices)도 줄마다 들고 있어서, 화면의 콤보 상자가 줄 하나만 보고 그릴 수 있다
     public sealed class LotSlotRowViewModel : ObservableObject
@@ -85,8 +118,8 @@ namespace FabStack.Cluster.App.ViewModels
         private string? selectedProcess;
         private string processName = "";
         private double temperature;
-        private double holdSeconds;
         private double rampTimeoutSeconds;
+        private string processTotalText = "";
         private string processVersionText = "";
         private string processMessage = "";
         private bool processHasError;
@@ -115,9 +148,10 @@ namespace FabStack.Cluster.App.ViewModels
 
         public string ProcessName { get => processName; set => SetProperty(ref processName, value); }
         public double Temperature { get => temperature; set => SetProperty(ref temperature, value); }
-        public double HoldSeconds { get => holdSeconds; set => SetProperty(ref holdSeconds, value); }
         public double RampTimeoutSeconds { get => rampTimeoutSeconds; set => SetProperty(ref rampTimeoutSeconds, value); }
-        public ObservableCollection<GasItemViewModel> Gases { get; } = new();
+        public IReadOnlyList<string> GasNames { get; }                                      // 스텝 표의 가스 열 이름
+        public ObservableCollection<ProcessStepRowViewModel> ProcessSteps { get; } = new(); // 스텝 표. 위에서 아래로 실행된다
+        public string ProcessTotalText { get => processTotalText; private set => SetProperty(ref processTotalText, value); }    // "4스텝 · 합 8초"
         public string ProcessVersionText { get => processVersionText; private set => SetProperty(ref processVersionText, value); }
         public ObservableCollection<string> ProcessVersions { get; } = new();       // 버전 이력 (최신부터)
         public string ProcessMessage { get => processMessage; private set => SetProperty(ref processMessage, value); }
@@ -146,6 +180,7 @@ namespace FabStack.Cluster.App.ViewModels
         public bool LotHasError { get => lotHasError; private set => SetProperty(ref lotHasError, value); }
 
         public RelayCommand NewProcessCommand { get; }
+        public RelayCommand AddStepCommand { get; }         // 맨 아래에 스텝 추가 (마지막 스텝의 시간을 물려받고 가스는 전부 닫힘)
         public RelayCommand SaveProcessCommand { get; }
         public RelayCommand NewLotCommand { get; }
         public RelayCommand FillAllCommand { get; }         // 모든 슬롯에 웨이퍼 + 일괄 값
@@ -164,8 +199,7 @@ namespace FabStack.Cluster.App.ViewModels
             this.onSaved = onSaved;
 
             int gasCount = layout.Chambers.Count == 0 ? 0 : layout.Chambers.Max(chamber => chamber.GasCount);
-            for (int i = 0; i < gasCount; i++)
-                Gases.Add(new GasItemViewModel($"Gas{i + 1}"));
+            GasNames = Enumerable.Range(1, gasCount).Select(i => $"Gas{i}").ToList();
 
             ChamberChoices.Add(AutoChamber);
             foreach (ChamberLayout chamber in layout.Chambers)
@@ -175,6 +209,7 @@ namespace FabStack.Cluster.App.ViewModels
                 LotSlots.Add(new LotSlotRowViewModel(number, ProcessNames, ChamberChoices));
 
             NewProcessCommand = new RelayCommand(NewProcess);
+            AddStepCommand = new RelayCommand(() => AddStep(ProcessSteps.LastOrDefault()?.Seconds ?? 2, Array.Empty<bool>()));
             SaveProcessCommand = new RelayCommand(SaveProcess);
             NewLotCommand = new RelayCommand(NewLot);
             FillAllCommand = new RelayCommand(FillAll);
@@ -225,9 +260,9 @@ namespace FabStack.Cluster.App.ViewModels
 
             ProcessName = "";
             Temperature = 200;
-            HoldSeconds = 5;
             RampTimeoutSeconds = 15;
-            foreach (GasItemViewModel gas in Gases) gas.IsOpen = false;
+            ProcessSteps.Clear();
+            AddStep(2, Array.Empty<bool>());
             ProcessVersions.Clear();
             ProcessVersionText = "새 레시피";
             SetProcessMessage("", error: false);
@@ -239,10 +274,10 @@ namespace FabStack.Cluster.App.ViewModels
 
             ProcessName = recipe.Name;
             Temperature = recipe.Temperature;
-            HoldSeconds = recipe.HoldTime.TotalSeconds;
             RampTimeoutSeconds = recipe.RampTimeout.TotalSeconds;
-            for (int i = 0; i < Gases.Count; i++)
-                Gases[i].IsOpen = i < recipe.GasOpen.Count && recipe.GasOpen[i];
+            ProcessSteps.Clear();
+            foreach (ProcessStep step in recipe.Steps)
+                AddStep(step.Duration.TotalSeconds, step.GasOpen);
 
             ProcessVersions.Clear();
             foreach (ProcessRecipe version in recipes.GetVersions(recipe.Name).Reverse())
@@ -251,14 +286,55 @@ namespace FabStack.Cluster.App.ViewModels
             SetProcessMessage("", error: false);
         }
 
-        public static string Describe(ProcessRecipe recipe) =>
-            $"v{recipe.Version}   {recipe.Temperature:0.#} ℃   가스 {GasText(recipe)}   유지 {recipe.HoldTime.TotalSeconds:0.#}초   승온 제한 {recipe.RampTimeout.TotalSeconds:0.#}초";
+        // ---- 스텝 표 ----
 
-        public static string GasText(ProcessRecipe recipe) => string.Join("", recipe.GasOpen.Select(open => open ? "O" : "-"));
+        private void AddStep(double seconds, IReadOnlyList<bool> gasOpen)
+        {
+            ProcessStepRowViewModel row = new(seconds, GasNames, gasOpen, MoveStep, RemoveStep);
+            row.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(ProcessStepRowViewModel.Seconds)) UpdateStepSummary();
+            };
+            ProcessSteps.Add(row);
+            UpdateStepSummary();
+        }
+
+        private void MoveStep(ProcessStepRowViewModel row, int direction)
+        {
+            int from = ProcessSteps.IndexOf(row);
+            int to = from + direction;
+            if (from < 0 || to < 0 || to >= ProcessSteps.Count) return;
+
+            ProcessSteps.Move(from, to);
+            UpdateStepSummary();
+        }
+
+        private void RemoveStep(ProcessStepRowViewModel row)
+        {
+            ProcessSteps.Remove(row);
+            UpdateStepSummary();
+        }
+
+        // 스텝 번호를 위에서부터 다시 매기고 합계를 고친다
+        private void UpdateStepSummary()
+        {
+            for (int i = 0; i < ProcessSteps.Count; i++)
+                ProcessSteps[i].Number = i + 1;
+
+            double total = ProcessSteps.Sum(step => double.IsNaN(step.Seconds) ? 0 : step.Seconds);
+            ProcessTotalText = $"{ProcessSteps.Count}스텝 · 합 {total:0.#}초";
+        }
+
+        public static string Describe(ProcessRecipe recipe) =>
+            $"v{recipe.Version}   {recipe.Temperature:0.#} ℃   {recipe.StepsText}   승온 제한 {recipe.RampTimeout.TotalSeconds:0.#}초";
+
+        // 이력에 남기는 공정 조건 한 줄: "200 ℃ · O-- 2초 → --O 2초"
+        public static string Condition(ProcessRecipe recipe) => $"{recipe.Temperature:0.#} ℃ · {recipe.StepsText}";
 
         private ProcessRecipe EditedProcess() =>
-            new ProcessRecipe(ProcessName.Trim(), Temperature, Gases.Select(gas => gas.IsOpen).ToList(),
-                              ToTime(HoldSeconds), ToTime(RampTimeoutSeconds));
+            new ProcessRecipe(ProcessName.Trim(), Temperature,
+                              ProcessSteps.Select(step => new ProcessStep(step.Gases.Select(gas => gas.IsOpen).ToList(), ToTime(step.Seconds))).ToList(),
+                              ToTime(RampTimeoutSeconds));
 
         // 숫자 칸이 비정상이어도(NaN, 너무 큰 값) 예외 없이 검증에서 걸리게 한다
         private static TimeSpan ToTime(double seconds) =>
@@ -276,7 +352,7 @@ namespace FabStack.Cluster.App.ViewModels
             }
 
             ProcessRecipe? latest = recipes.GetLatest(edited.Name);
-            if (latest is not null && Same(latest, edited))
+            if (latest is not null && latest.SameConditions(edited))
             {
                 SetProcessMessage($"바뀐 내용이 없습니다 (v{latest.Version}과 같음)", error: false);
                 return;
@@ -289,10 +365,6 @@ namespace FabStack.Cluster.App.ViewModels
             SetProcessMessage($"저장: {saved.Name} v{saved.Version}. 다음에 시작하는 랏부터 쓰입니다", error: false);
             onSaved?.Invoke();
         }
-
-        private static bool Same(ProcessRecipe a, ProcessRecipe b) =>
-            a.Temperature.Equals(b.Temperature) && a.HoldTime == b.HoldTime && a.RampTimeout == b.RampTimeout
-            && a.GasOpen.SequenceEqual(b.GasOpen);
 
         private void SetProcessMessage(string message, bool error)
         {

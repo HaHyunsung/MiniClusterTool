@@ -9,8 +9,9 @@ namespace FabStack.Core.Tests
     internal static class TestLots
     {
         public static ProcessRecipe Process(string name = "Test", double holdSeconds = 0.3, int version = 1) =>
-            new ProcessRecipe(name, Temperature: 200, GasOpen: new[] { true, false, true },
-                              HoldTime: TimeSpan.FromSeconds(holdSeconds), RampTimeout: TimeSpan.FromSeconds(10), Version: version);
+            new ProcessRecipe(name, Temperature: 200,
+                              Steps: new[] { new ProcessStep(new[] { true, false, true }, TimeSpan.FromSeconds(holdSeconds)) },
+                              RampTimeout: TimeSpan.FromSeconds(10), Version: version);
 
         // 1번부터 waferCount번 슬롯까지 같은 Process 레시피. chamber로 슬롯별 지정 챔버를 줄 수 있다(null이면 자동)
         public static LotJob Job(int waferCount, ProcessRecipe process, Func<int, string?>? chamber = null, string name = "Lot", int version = 1) =>

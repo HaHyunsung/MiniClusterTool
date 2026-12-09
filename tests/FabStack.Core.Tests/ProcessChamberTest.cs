@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using FabStack.Core;
 using FabStack.Cluster;
 
@@ -60,8 +61,9 @@ namespace FabStack.Core.Tests
                                     new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(1)), clock, scanCycle);
 
             // 가스 1·3 열기, 200도, 0.5초 유지
-            recipe = new ProcessRecipe("Test", Temperature: 200, GasOpen: new[] { true, false, true },
-                                       HoldTime: TimeSpan.FromMilliseconds(500), RampTimeout: TimeSpan.FromSeconds(2));
+            recipe = new ProcessRecipe("Test", Temperature: 200,
+                                       Steps: new[] { new ProcessStep(new[] { true, false, true }, TimeSpan.FromMilliseconds(500)) },
+                                       RampTimeout: TimeSpan.FromSeconds(2));
         }
         #endregion
 
@@ -138,7 +140,7 @@ namespace FabStack.Core.Tests
             Assert.Equal(ValveState.Closed, gases[1].State);            // 레시피에 없는 가스는 닫힌 채
 
             scanCycle.RunScans(TimeSpan.FromMilliseconds(300));         // 유지 시간(0.5초) 안에는 계속 공정 중
-            Assert.Equal("공정 유지", pm.CurrentStep?.Name);
+            Assert.Equal("스텝 1/1 유지 0.5초", pm.CurrentStep?.Name);
             Assert.Equal(ValveState.Opened, gases[0].State);
 
             RunUntil(() => pm.State == OperationState.Idle, TimeSpan.FromSeconds(2));
@@ -148,6 +150,50 @@ namespace FabStack.Core.Tests
             Assert.False(pm.ProcessRequested);
             Assert.Equal(HeaterState.AtTarget, heater.State);           // 히터는 켠 채로 유지
             Assert.Null(pm.Fault);
+        }
+
+        // 여러 스텝: 스텝마다 가스 밸브 조합이 바뀌고, 스텝별 시간만큼 유지한 뒤 다음 스텝으로 넘어간다
+        [Fact]
+        public void Process_MultipleSteps_SwitchesGasesPerStep_InOrder()
+        {
+            ToIdleAtVacuum();
+            ProcessRecipe multi = recipe with
+            {
+                Steps = new[]
+                {
+                    new ProcessStep(new[] { true, false, false }, TimeSpan.FromMilliseconds(300)),
+                    new ProcessStep(new[] { false, false, true }, TimeSpan.FromMilliseconds(300)),
+                    new ProcessStep(new[] { false, true, true }, TimeSpan.FromMilliseconds(300))
+                }
+            };
+            ValveState[] Gas() => gases.Select(gas => gas.State).ToArray();
+
+            Assert.True(pm.RequestProcess(multi));
+
+            RunUntil(() => pm.CurrentStep?.Name == "스텝 1/3 유지 0.3초", TimeSpan.FromSeconds(3));
+            Assert.Equal(new[] { ValveState.Opened, ValveState.Closed, ValveState.Closed }, Gas());
+
+            RunUntil(() => pm.CurrentStep?.Name == "스텝 2/3 유지 0.3초", TimeSpan.FromSeconds(2));
+            Assert.Equal(new[] { ValveState.Closed, ValveState.Closed, ValveState.Opened }, Gas());
+
+            RunUntil(() => pm.CurrentStep?.Name == "스텝 3/3 유지 0.3초", TimeSpan.FromSeconds(2));
+            Assert.Equal(new[] { ValveState.Closed, ValveState.Opened, ValveState.Opened }, Gas());     // 가스 3은 열린 채로 이어진다
+
+            RunUntil(() => pm.State == OperationState.Idle, TimeSpan.FromSeconds(2));
+            Assert.True(AllGasClosed());
+            Assert.Equal(1, pm.ProcessCount);
+            Assert.Null(pm.Fault);
+        }
+
+        // 스텝이 없거나 가스 수가 챔버와 다른 레시피는 받지 않는다
+        [Fact]
+        public void RequestProcess_RejectsRecipeThatDoesNotFitChamber()
+        {
+            ToIdleAtVacuum();
+
+            Assert.False(pm.RequestProcess(recipe with { Steps = Array.Empty<ProcessStep>() }));
+            Assert.False(pm.RequestProcess(recipe with { Steps = new[] { new ProcessStep(new[] { true, false }, TimeSpan.FromSeconds(1)) } }));
+            Assert.False(pm.ProcessRequested);
         }
 
         [Fact]

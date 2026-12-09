@@ -92,7 +92,9 @@ namespace FabStack.Cluster
         // 공정 완료는 ProcessRequested가 false로 돌아오고 ProcessCount가 늘어난 것으로 확인
         public bool RequestProcess(ProcessRecipe requested)
         {
-            if (requested.GasOpen.Count != gasValves.Count) return false;
+            if (requested.Steps.Count == 0) return false;
+            foreach (ProcessStep step in requested.Steps)
+                if (step.GasOpen.Count != gasValves.Count) return false;
             if (!Accept(ProcessChamberRequest.Process)) return false;
 
             recipe = requested;
@@ -138,22 +140,36 @@ namespace FabStack.Cluster
                 yield return new Step($"{gas.Name} 닫기", Action: gas.Close, Until: () => gas.State == ValveState.Closed);
         }
 
-        // 게이트 닫기 → 승온 → 레시피 가스 열기 → 유지 → 가스 닫기. 히터는 다음 웨이퍼를 위해 켠 채로 둔다
+        // 게이트 닫기 → 승온 → 스텝마다(가스 밸브 맞추기 → 유지) → 가스 닫기. 히터는 다음 웨이퍼를 위해 켠 채로 둔다
         private IEnumerable<Step> Process(ProcessRecipe current)
         {
             yield return new Step($"{gate.Name} 닫기", Action: gate.Close, Until: () => gate.State == ValveState.Closed);
             yield return new Step($"{heater.Name} 승온", Action: () => heater.On(current.Temperature),
                                   Until: () => heater.State == HeaterState.AtTarget, Timeout: current.RampTimeout);
 
-            for (int i = 0; i < gasValves.Count; i++)
+            for (int n = 0; n < current.Steps.Count; n++)
             {
-                if (!current.GasOpen[i]) continue;
-                IValve gas = gasValves[i];
-                yield return new Step($"{gas.Name} 열기", Action: gas.Open, Until: () => gas.State == ValveState.Opened);
-            }
+                ProcessStep recipeStep = current.Steps[n];
+                string label = $"스텝 {n + 1}/{current.Steps.Count}";
 
-            yield return new Step("공정 유지", Action: BeginHold, Until: () => holdTimer.ElapsedTime() >= current.HoldTime);
-            holdTimer.Stop();
+                // 이번 스텝에 닫혀 있어야 할 밸브를 먼저 닫고, 열려 있어야 할 밸브를 연다. 이미 그 상태인 밸브는 건너뛴다
+                for (int i = 0; i < gasValves.Count; i++)
+                {
+                    IValve gas = gasValves[i];
+                    if (!recipeStep.GasOpen[i] && gas.State != ValveState.Closed)
+                        yield return new Step($"{label} {gas.Name} 닫기", Action: gas.Close, Until: () => gas.State == ValveState.Closed);
+                }
+                for (int i = 0; i < gasValves.Count; i++)
+                {
+                    IValve gas = gasValves[i];
+                    if (recipeStep.GasOpen[i] && gas.State != ValveState.Opened)
+                        yield return new Step($"{label} {gas.Name} 열기", Action: gas.Open, Until: () => gas.State == ValveState.Opened);
+                }
+
+                yield return new Step($"{label} 유지 {recipeStep.Duration.TotalSeconds:0.#}초", Action: BeginHold,
+                                      Until: () => holdTimer.ElapsedTime() >= recipeStep.Duration);
+                holdTimer.Stop();
+            }
 
             foreach (Step step in CloseGases()) yield return step;
 

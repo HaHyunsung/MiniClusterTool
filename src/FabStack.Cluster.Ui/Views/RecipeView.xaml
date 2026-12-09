@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontSize="12">
     <!-- DataContext: RecipeViewModel.
-         왼쪽은 Process 레시피(챔버가 웨이퍼 한 장에 하는 공정 조건), 오른쪽은 Lot 레시피(카세트 슬롯별로 무엇을 어디서 돌릴지).
+         왼쪽은 Process 레시피(챔버가 웨이퍼 한 장에 하는 공정: 온도 하나 + 스텝 여러 개), 오른쪽은 Lot 레시피(카세트 슬롯별로 무엇을 어디서 돌릴지).
          저장은 언제나 새 버전 추가이고, 검증에 걸리면 저장하지 않고 이유를 보여 준다 -->
     <UserControl.Resources>
         <Style x:Key="Panel" TargetType="Border">
@@ -62,9 +62,9 @@
 
     <Grid Margin="6">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="5*" />
+            <ColumnDefinition Width="*" />
             <ColumnDefinition Width="8" />
-            <ColumnDefinition Width="6*" />
+            <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
         <!-- ================= Process 레시피 ================= -->
@@ -72,7 +72,7 @@
             <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
                     <TextBlock Style="{StaticResource SectionTitle}" Text="Process 레시피" Margin="0" />
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="챔버가 웨이퍼 한 장에 하는 공정 조건" Margin="10,0,0,0" />
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="챔버가 웨이퍼 한 장에 하는 공정 (온도 + 스텝)" Margin="10,0,0,0" />
                 </StackPanel>
 
                 <!-- 이름 목록 -->
@@ -83,14 +83,17 @@
                              ItemsSource="{Binding ProcessNames}" SelectedItem="{Binding SelectedProcess}" />
                 </DockPanel>
 
-                <!-- 편집 -->
+                <!-- 편집: 온도는 레시피에 하나, 가스 밸브와 시간은 스텝마다 -->
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="3*" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" MinHeight="48" />
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0">
@@ -99,8 +102,6 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="32" />
-                            <RowDefinition Height="32" />
                             <RowDefinition Height="32" />
                             <RowDefinition Height="32" />
                             <RowDefinition Height="32" />
@@ -115,12 +116,38 @@
                         <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}" Text="온도" />
                         <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBox Style="{StaticResource NumberBox}" Text="{Binding Temperature}" />
-                            <TextBlock Style="{StaticResource FieldUnit}" Text="℃  (400 이하)" />
+                            <TextBlock Style="{StaticResource FieldUnit}" Text="℃  (400 이하, 모든 스텝에 공통)" />
                         </StackPanel>
 
-                        <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="가스 밸브" />
+                        <TextBlock Grid.Row="2" Style="{StaticResource FieldLabel}" Text="승온 제한" />
                         <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ItemsControl ItemsSource="{Binding Gases}">
+                            <TextBox Style="{StaticResource NumberBox}" Text="{Binding RampTimeoutSeconds}" />
+                            <TextBlock Style="{StaticResource FieldUnit}" Text="초  (넘으면 Fault)" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 스텝 표 제목 줄 -->
+                    <DockPanel Grid.Row="1" Margin="0,8,0,0">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource ActionButton}" Content="스텝 추가" Command="{Binding AddStepCommand}" />
+                        <TextBlock Style="{StaticResource FieldLabel}">
+                            <Run Text="공정 스텝 (위에서 아래로 실행, 체크 = 열림)" FontWeight="SemiBold" />
+                            <Run Text="{Binding ProcessTotalText, Mode=OneWay}" />
+                        </TextBlock>
+                    </DockPanel>
+
+                    <!-- 스텝 표 머리. 가스 열은 장비의 가스 밸브 수만큼 생긴다 -->
+                    <Border Grid.Row="2" Background="{StaticResource PageBrush}" BorderBrush="{StaticResource LineBrush}"
+                            BorderThickness="1,1,1,0" Padding="8,5" Margin="0,6,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="44" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Style="{StaticResource ColumnHead}" Text="스텝" />
+                            <TextBlock Grid.Column="1" Style="{StaticResource ColumnHead}" Text="시간(초)" />
+                            <ItemsControl Grid.Column="2" ItemsSource="{Binding GasNames}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <StackPanel Orientation="Horizontal" />
@@ -128,32 +155,64 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <CheckBox Content="{Binding Name}" IsChecked="{Binding IsOpen}" Margin="0,0,16,0" VerticalContentAlignment="Center" />
+                                        <TextBlock Style="{StaticResource ColumnHead}" Text="{Binding}" Width="54" />
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Style="{StaticResource FieldUnit}" Text="체크 = 공정 중 열림" Margin="0" />
-                        </StackPanel>
+                            <TextBlock Grid.Column="3" Style="{StaticResource ColumnHead}" Text="순서 · 삭제" Width="104" />
+                        </Grid>
+                    </Border>
 
-                        <TextBlock Grid.Row="3" Style="{StaticResource FieldLabel}" Text="유지 시간" />
-                        <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBox Style="{StaticResource NumberBox}" Text="{Binding HoldSeconds}" />
-                            <TextBlock Style="{StaticResource FieldUnit}" Text="초  (온도 도달 후)" />
-                        </StackPanel>
+                    <!-- 스텝 표: 한 줄이 ProcessStepRowViewModel -->
+                    <Border Grid.Row="3" BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding ProcessSteps}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="#E4E7EB" BorderThickness="0,0,0,1" Padding="8,3">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="44" />
+                                                    <ColumnDefinition Width="90" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding Number}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBox Grid.Column="1" Style="{StaticResource FieldBox}" Width="64" HorizontalAlignment="Left"
+                                                         TextAlignment="Right" Text="{Binding Seconds}" />
+                                                <ItemsControl Grid.Column="2" ItemsSource="{Binding Gases}" VerticalAlignment="Center">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <StackPanel Orientation="Horizontal" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Width="54">
+                                                                <CheckBox IsChecked="{Binding IsOpen}" ToolTip="{Binding Name}" HorizontalAlignment="Left" />
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <StackPanel Grid.Column="3" Orientation="Horizontal" Width="104">
+                                                    <Button Content="▲" Width="26" Height="22" Command="{Binding MoveUpCommand}" ToolTip="위로" />
+                                                    <Button Content="▼" Width="26" Height="22" Margin="4,0,0,0" Command="{Binding MoveDownCommand}" ToolTip="아래로" />
+                                                    <Button Content="삭제" Width="40" Height="22" Margin="8,0,0,0" Command="{Binding RemoveCommand}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
 
-                        <TextBlock Grid.Row="4" Style="{StaticResource FieldLabel}" Text="승온 제한" />
-                        <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBox Style="{StaticResource NumberBox}" Text="{Binding RampTimeoutSeconds}" />
-                            <TextBlock Style="{StaticResource FieldUnit}" Text="초  (넘으면 Fault)" />
-                        </StackPanel>
-                    </Grid>
-
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="84,8,0,0">
+                    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0">
                         <Button Style="{StaticResource ActionButton}" Content="새 버전으로 저장" Command="{Binding SaveProcessCommand}" />
                     </StackPanel>
 
                     <!-- 저장·검증 결과. 오류면 빨간 글자 -->
-                    <TextBlock Grid.Row="2" Text="{Binding ProcessMessage}" TextWrapping="Wrap" Margin="84,8,0,0" MinHeight="32">
+                    <TextBlock Grid.Row="5" Text="{Binding ProcessMessage}" TextWrapping="Wrap" Margin="0,8,0,0" MinHeight="32">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
@@ -166,8 +225,8 @@
                         </TextBlock.Style>
                     </TextBlock>
 
-                    <TextBlock Grid.Row="3" Style="{StaticResource ColumnHead}" Text="버전 이력 (최신부터, 저장된 버전은 바뀌지 않음)" Margin="0,10,0,4" />
-                    <Border Grid.Row="4" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Padding="8,2">
+                    <TextBlock Grid.Row="6" Style="{StaticResource ColumnHead}" Text="버전 이력 (최신부터, 저장된 버전은 바뀌지 않음. O = 열림, - = 닫힘)" Margin="0,6,0,4" />
+                    <Border Grid.Row="7" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Padding="8,2">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <ItemsControl ItemsSource="{Binding ProcessVersions}" ItemTemplate="{StaticResource VersionLine}" />
                         </ScrollViewer>

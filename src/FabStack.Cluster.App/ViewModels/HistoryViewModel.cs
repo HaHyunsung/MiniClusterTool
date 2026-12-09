@@ -165,7 +165,7 @@ namespace FabStack.Cluster.App.ViewModels
         private static WaferHistoryRow ToRow(WaferHistoryEntry wafer) =>
             new WaferHistoryRow(wafer.LotId, $"W{wafer.WaferId}", wafer.Chamber,
                                 wafer.Recipe is null ? "-" : $"{wafer.Recipe.Name} v{wafer.Recipe.Version}",
-                                wafer.Recipe is null ? "" : $"{wafer.Recipe.Temperature:0.#} ℃ · 가스 {RecipeViewModel.GasText(wafer.Recipe)} · {wafer.Recipe.HoldTime.TotalSeconds:0.#}초",
+                                wafer.Recipe is null ? "" : RecipeViewModel.Condition(wafer.Recipe),
                                 Stamp(wafer.StartedAt), Stamp(wafer.EndedAt),
                                 wafer.Result, wafer.Result == WaferResult.Processed ? "완료" : "중단");
 

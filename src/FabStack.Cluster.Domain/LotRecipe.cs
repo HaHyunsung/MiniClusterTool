@@ -60,6 +60,7 @@ namespace FabStack.Cluster
     public static class RecipeRules
     {
         public const double MaxTemperature = 400;
+        public const int MaxSteps = 20;
 
         public static IReadOnlyList<string> Validate(ProcessRecipe recipe, ToolLayout layout)
         {
@@ -68,11 +69,20 @@ namespace FabStack.Cluster
             if (string.IsNullOrWhiteSpace(recipe.Name)) errors.Add("이름이 비어 있음");
             if (double.IsNaN(recipe.Temperature) || recipe.Temperature <= 0 || recipe.Temperature > MaxTemperature)
                 errors.Add($"온도는 0 초과 {MaxTemperature:F0} ℃ 이하");
-            if (recipe.HoldTime <= TimeSpan.Zero) errors.Add("유지 시간은 0초 초과");
             if (recipe.RampTimeout <= TimeSpan.Zero) errors.Add("승온 제한 시간은 0초 초과");
-            foreach (ChamberLayout chamber in layout.Chambers)
-                if (recipe.GasOpen.Count != chamber.GasCount)
-                    errors.Add($"가스 {recipe.GasOpen.Count}개, {chamber.Name}은 {chamber.GasCount}개");
+
+            if (recipe.Steps.Count == 0) errors.Add("스텝이 없음");
+            if (recipe.Steps.Count > MaxSteps) errors.Add($"스텝은 {MaxSteps}개까지");
+            for (int i = 0; i < recipe.Steps.Count; i++)
+            {
+                ProcessStep step = recipe.Steps[i];
+                if (step.Duration <= TimeSpan.Zero) errors.Add($"스텝 {i + 1}: 시간은 0초 초과");
+                if (step.GasOpen.Count != recipe.GasCount) errors.Add($"스텝 {i + 1}: 가스 수가 스텝 1과 다름");
+            }
+            if (recipe.Steps.Count > 0)
+                foreach (ChamberLayout chamber in layout.Chambers)
+                    if (recipe.GasCount != chamber.GasCount)
+                        errors.Add($"가스 {recipe.GasCount}개, {chamber.Name}은 {chamber.GasCount}개");
 
             return errors;
         }
@@ -117,8 +127,8 @@ namespace FabStack.Cluster
                 }
 
                 foreach (ChamberLayout chamber in chambers)
-                    if (process.GasOpen.Count != chamber.GasCount)
-                        errors.Add($"슬롯 {slot.Slot}: '{process.Name}' 가스 {process.GasOpen.Count}개, {chamber.Name}은 {chamber.GasCount}개");
+                    if (process.GasCount != chamber.GasCount)
+                        errors.Add($"슬롯 {slot.Slot}: '{process.Name}' 가스 {process.GasCount}개, {chamber.Name}은 {chamber.GasCount}개");
             }
 
             return errors;

@@ -41,8 +41,13 @@ namespace FabStack.Core.Tests
         }
 
         private static ProcessRecipe Recipe(double temperature) =>
-            new ProcessRecipe("Ox", temperature, new[] { true, false, true },
-                              HoldTime: TimeSpan.FromSeconds(30), RampTimeout: TimeSpan.FromSeconds(60));
+            new ProcessRecipe("Ox", temperature,
+                              Steps: new[]
+                              {
+                                  new ProcessStep(new[] { true, false, true }, TimeSpan.FromSeconds(30)),
+                                  new ProcessStep(new[] { false, false, true }, TimeSpan.FromSeconds(5))
+                              },
+                              RampTimeout: TimeSpan.FromSeconds(60));
 
         private WaferProcessRecord WaferRecord(int waferId, ProcessRecipe recipe, DateTimeOffset startedAt) =>
             new WaferProcessRecord("LOT-1", waferId, recipe.Name, recipe.Version, "PM1",
@@ -53,7 +58,7 @@ namespace FabStack.Core.Tests
         {
             ProcessRecipe v1 = recipes.SaveNewVersion(Recipe(200));
             clock.Advance(TimeSpan.FromMinutes(1));
-            ProcessRecipe v2 = recipes.SaveNewVersion(Recipe(250) with { GasOpen = new[] { false, true, false } });
+            ProcessRecipe v2 = recipes.SaveNewVersion(Recipe(250) with { Steps = new[] { new ProcessStep(new[] { false, true, false }, TimeSpan.FromSeconds(8)) } });
 
             Assert.Equal(1, v1.Version);
             Assert.Equal(2, v2.Version);
@@ -61,14 +66,14 @@ namespace FabStack.Core.Tests
             ProcessRecipe? stored1 = recipes.Get("Ox", 1);
             Assert.NotNull(stored1);
             Assert.Equal(200, stored1.Temperature);
-            Assert.Equal(new[] { true, false, true }, stored1.GasOpen);
-            Assert.Equal(TimeSpan.FromSeconds(30), stored1.HoldTime);
+            Assert.Equal(Recipe(200).Steps, stored1.Steps);            // 스텝 순서, 가스 조합, 시간이 그대로
+            Assert.Equal("O-O 30초 → --O 5초", stored1.StepsText);
 
             ProcessRecipe? latest = recipes.GetLatest("Ox");
             Assert.NotNull(latest);
             Assert.Equal(2, latest.Version);
             Assert.Equal(250, latest.Temperature);
-            Assert.Equal(new[] { false, true, false }, latest.GasOpen);
+            Assert.Equal("-O- 8초", latest.StepsText);
 
             Assert.Equal(new[] { 1, 2 }, recipes.GetVersions("Ox").Select(r => r.Version));
             Assert.Null(recipes.GetLatest("없는 레시피"));
@@ -138,7 +143,7 @@ namespace FabStack.Core.Tests
             Assert.Equal(200, second.Recipe!.Temperature);
         }
 
-        // 랏 단위로 바꾸기 전(1판)에 만든 DB 파일을 열어도 이력이 그대로 남고 새 표가 생긴다
+        // 예전 판(1판)에 만든 DB 파일을 열어도 이력과 레시피가 그대로 남고 새 표가 생긴다
         [Fact]
         public void Initialize_UpgradesOlderDatabase_KeepingHistory()
         {
@@ -158,8 +163,13 @@ namespace FabStack.Core.Tests
                             RecipeVersionId INTEGER REFERENCES RecipeVersion(Id), Chamber TEXT NOT NULL,
                             StartedAt INTEGER NOT NULL, EndedAt INTEGER NOT NULL, Result TEXT NOT NULL);
                         CREATE INDEX IX_WaferHistory_Wafer ON WaferHistory (CassetteId, WaferId);
-                        INSERT INTO WaferHistory (CassetteId, WaferId, Chamber, StartedAt, EndedAt, Result)
-                        VALUES ('CST-OLD', 7, 'PM2', @at, @at, 'Processed');
+                        CREATE TABLE RecipeGas (RecipeVersionId INTEGER NOT NULL REFERENCES RecipeVersion(Id), GasIndex INTEGER NOT NULL,
+                            IsOpen INTEGER NOT NULL, PRIMARY KEY (RecipeVersionId, GasIndex));
+                        INSERT INTO Recipe (Id, Name) VALUES (1, 'Old');
+                        INSERT INTO RecipeVersion (Id, RecipeId, Version, Temperature, HoldTimeMs, RampTimeoutMs, CreatedAt) VALUES (1, 1, 1, 180, 7000, 15000, @at);
+                        INSERT INTO RecipeGas (RecipeVersionId, GasIndex, IsOpen) VALUES (1, 0, 1), (1, 1, 0), (1, 2, 1);
+                        INSERT INTO WaferHistory (CassetteId, WaferId, RecipeVersionId, Chamber, StartedAt, EndedAt, Result)
+                        VALUES ('CST-OLD', 7, 1, 'PM2', @at, @at, 'Processed');
                         """;
                     command.Parameters.AddWithValue("@at", SqliteDatabase.ToMs(clock.Now));
                     command.ExecuteNonQuery();
@@ -171,6 +181,11 @@ namespace FabStack.Core.Tests
                 SqliteRecipeRepository oldRecipes = new SqliteRecipeRepository(old, clock);
                 WaferHistoryEntry kept = Assert.Single(new SqliteHistoryQueries(old, oldRecipes).GetRecentWafers(10));
                 Assert.Equal(("CST-OLD", 7, "PM2"), (kept.LotId, kept.WaferId, kept.Chamber));
+
+                // 예전 레시피(가스 조합 하나 + 유지 시간 하나)는 스텝 1개짜리로 옮겨진다
+                ProcessRecipe migrated = oldRecipes.GetLatest("Old")!;
+                Assert.Equal((180, "O-O 7초", TimeSpan.FromSeconds(15)), (migrated.Temperature, migrated.StepsText, migrated.RampTimeout));
+                Assert.Equal(migrated, kept.Recipe);                    // 이력이 가리키던 조건도 그대로 따라온다
 
                 oldRecipes.SaveNewVersion(Recipe(200));
                 SqliteLotRecipeRepository oldLots = new SqliteLotRecipeRepository(old, clock);

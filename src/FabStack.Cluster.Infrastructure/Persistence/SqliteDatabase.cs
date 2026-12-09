@@ -7,8 +7,8 @@ namespace FabStack.Cluster.Infrastructure
     // SQLite 파일 하나. 스키마 생성, 연결, 정리 정책을 맡는다.
     //
     // 스키마 결정
-    // - Process 레시피: Recipe(이름) ← RecipeVersion(조건 한 벌) ← RecipeGas(가스별 열림). 버전 행은 추가만 하고 UPDATE하지 않는다.
-    //   가스는 개수가 챔버마다 달라질 수 있어 열 3개가 아니라 행으로 둔다.
+    // - Process 레시피: Recipe(이름) ← RecipeVersion(온도, 승온 제한) ← RecipeStep(스텝 순번, 유지 시간) ← RecipeStepGas(가스별 열림).
+    //   버전 행은 추가만 하고 UPDATE하지 않는다. 스텝 수와 가스 수는 정해져 있지 않아 열이 아니라 행으로 둔다.
     // - Lot 레시피: LotRecipe(이름) ← LotRecipeVersion ← LotRecipeSlot(웨이퍼가 든 슬롯마다 한 행: Process 레시피, 지정 챔버).
     //   슬롯은 Process 레시피의 이름(Recipe.Id)을 가리킨다. 버전은 랏을 시작할 때 최신으로 정해져 처리 이력에 남는다.
     // - 처리 이력: WaferHistory가 RecipeVersion.Id를, LotHistory가 LotRecipeVersion.Id를 참조한다.
@@ -112,6 +112,36 @@ namespace FabStack.Cluster.Infrastructure
                 Result              TEXT    NOT NULL
             );
             CREATE INDEX IX_LotHistory_StartedAt ON LotHistory (StartedAt);
+            """,
+
+            // 3판: Process 레시피를 여러 스텝으로. 온도는 레시피에 하나, 가스 밸브 조합과 유지 시간은 스텝마다.
+            // 그동안의 레시피(가스 조합 하나 + 유지 시간 하나)는 스텝 1개짜리로 옮긴다
+            """
+            CREATE TABLE RecipeStep (
+                Id              INTEGER PRIMARY KEY,
+                RecipeVersionId INTEGER NOT NULL REFERENCES RecipeVersion(Id),
+                StepNo          INTEGER NOT NULL,
+                DurationMs      INTEGER NOT NULL,
+                UNIQUE (RecipeVersionId, StepNo)
+            );
+
+            CREATE TABLE RecipeStepGas (
+                RecipeStepId    INTEGER NOT NULL REFERENCES RecipeStep(Id),
+                GasIndex        INTEGER NOT NULL,
+                IsOpen          INTEGER NOT NULL,
+                PRIMARY KEY (RecipeStepId, GasIndex)
+            );
+
+            INSERT INTO RecipeStep (RecipeVersionId, StepNo, DurationMs)
+            SELECT Id, 1, HoldTimeMs FROM RecipeVersion;
+
+            INSERT INTO RecipeStepGas (RecipeStepId, GasIndex, IsOpen)
+            SELECT s.Id, g.GasIndex, g.IsOpen
+            FROM RecipeGas g
+            JOIN RecipeStep s ON s.RecipeVersionId = g.RecipeVersionId;
+
+            DROP TABLE RecipeGas;
+            ALTER TABLE RecipeVersion DROP COLUMN HoldTimeMs;
             """
         };
 

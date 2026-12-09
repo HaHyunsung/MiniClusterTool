@@ -280,7 +280,7 @@ namespace FabStack.Core.Tests
             Assert.Contains("슬롯 1: 챔버 'PM9' 없음", tool.StartBlockedReasons(wrongChamber));
 
             // 가스 밸브 수가 챔버와 다르다
-            ProcessRecipe twoGas = process with { GasOpen = new[] { true, false } };
+            ProcessRecipe twoGas = process with { Steps = new[] { new ProcessStep(new[] { true, false }, TimeSpan.FromSeconds(1)) } };
             Assert.Contains(tool.StartBlockedReasons(TestLots.Job(1, twoGas)), reason => reason.Contains("가스 2개"));
 
             // 웨이퍼가 한 장도 없다

@@ -12,7 +12,7 @@ namespace FabStack.Cluster.Infrastructure
     {
         #region Fields
         private const string SelectVersion = """
-            SELECT rv.Id, r.Name, rv.Version, rv.Temperature, rv.HoldTimeMs, rv.RampTimeoutMs
+            SELECT rv.Id, r.Name, rv.Version, rv.Temperature, rv.RampTimeoutMs
             FROM RecipeVersion rv
             JOIN Recipe r ON r.Id = rv.RecipeId
             """;
@@ -71,8 +71,8 @@ namespace FabStack.Cluster.Infrastructure
                 "SELECT COALESCE(MAX(Version), 0) + 1 FROM RecipeVersion WHERE RecipeId = @recipeId;", new { recipeId }, transaction);
 
             long versionId = connection.ExecuteScalar<long>("""
-                INSERT INTO RecipeVersion (RecipeId, Version, Temperature, HoldTimeMs, RampTimeoutMs, CreatedAt)
-                VALUES (@recipeId, @version, @Temperature, @HoldTimeMs, @RampTimeoutMs, @CreatedAt);
+                INSERT INTO RecipeVersion (RecipeId, Version, Temperature, RampTimeoutMs, CreatedAt)
+                VALUES (@recipeId, @version, @Temperature, @RampTimeoutMs, @CreatedAt);
                 SELECT last_insert_rowid();
                 """,
                 new
@@ -80,30 +80,42 @@ namespace FabStack.Cluster.Infrastructure
                     recipeId,
                     version,
                     recipe.Temperature,
-                    HoldTimeMs = (long)recipe.HoldTime.TotalMilliseconds,
                     RampTimeoutMs = (long)recipe.RampTimeout.TotalMilliseconds,
                     CreatedAt = SqliteDatabase.ToMs(clock.Now)
                 },
                 transaction);
 
-            for (int i = 0; i < recipe.GasOpen.Count; i++)
-                connection.Execute("INSERT INTO RecipeGas (RecipeVersionId, GasIndex, IsOpen) VALUES (@versionId, @i, @isOpen);",
-                                   new { versionId, i, isOpen = recipe.GasOpen[i] ? 1 : 0 }, transaction);
+            for (int n = 0; n < recipe.Steps.Count; n++)
+            {
+                ProcessStep step = recipe.Steps[n];
+                long stepId = connection.ExecuteScalar<long>("""
+                    INSERT INTO RecipeStep (RecipeVersionId, StepNo, DurationMs) VALUES (@versionId, @stepNo, @durationMs);
+                    SELECT last_insert_rowid();
+                    """,
+                    new { versionId, stepNo = n + 1, durationMs = (long)step.Duration.TotalMilliseconds }, transaction);
+
+                for (int i = 0; i < step.GasOpen.Count; i++)
+                    connection.Execute("INSERT INTO RecipeStepGas (RecipeStepId, GasIndex, IsOpen) VALUES (@stepId, @i, @isOpen);",
+                                       new { stepId, i, isOpen = step.GasOpen[i] ? 1 : 0 }, transaction);
+            }
 
             transaction.Commit();
             return recipe with { Version = version };
         }
 
+        // 버전 한 행에 스텝과 스텝별 가스를 붙여 레시피 한 벌로 만든다
         private static ProcessRecipe ToRecipe(SqliteConnection connection, VersionRow row)
         {
-            List<bool> gasOpen = connection.Query<long>(
-                    "SELECT IsOpen FROM RecipeGas WHERE RecipeVersionId = @Id ORDER BY GasIndex;", new { row.Id })
-                .Select(isOpen => isOpen != 0)
+            List<ProcessStep> steps = connection.Query<StepRow>(
+                    "SELECT Id, DurationMs FROM RecipeStep WHERE RecipeVersionId = @Id ORDER BY StepNo;", new { row.Id })
+                .Select(step => new ProcessStep(
+                    connection.Query<long>("SELECT IsOpen FROM RecipeStepGas WHERE RecipeStepId = @Id ORDER BY GasIndex;", new { step.Id })
+                              .Select(isOpen => isOpen != 0)
+                              .ToList(),
+                    TimeSpan.FromMilliseconds(step.DurationMs)))
                 .ToList();
 
-            return new ProcessRecipe(row.Name, row.Temperature, gasOpen,
-                                     TimeSpan.FromMilliseconds(row.HoldTimeMs), TimeSpan.FromMilliseconds(row.RampTimeoutMs),
-                                     (int)row.Version);
+            return new ProcessRecipe(row.Name, row.Temperature, steps, TimeSpan.FromMilliseconds(row.RampTimeoutMs), (int)row.Version);
         }
 
         // Dapper가 열 이름으로 채우는 행
@@ -113,8 +125,13 @@ namespace FabStack.Cluster.Infrastructure
             public string Name { get; set; } = "";
             public long Version { get; set; }
             public double Temperature { get; set; }
-            public long HoldTimeMs { get; set; }
             public long RampTimeoutMs { get; set; }
+        }
+
+        private sealed class StepRow
+        {
+            public long Id { get; set; }
+            public long DurationMs { get; set; }
         }
         #endregion
     }

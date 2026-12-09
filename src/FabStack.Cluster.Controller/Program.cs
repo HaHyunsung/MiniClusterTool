@@ -162,9 +162,8 @@ internal class Program
             case ConsoleKey.V:
                 foreach (string name in runtime.Recipes.GetNames())
                     foreach (ProcessRecipe version in runtime.Recipes.GetVersions(name))
-                        Log.Information("레시피 {Name:l} v{Version}: {Temperature}도, 가스 {Gas:l}, 유지 {Hold}초",
-                                        version.Name, version.Version, version.Temperature,
-                                        string.Join("", version.GasOpen.Select(open => open ? "O" : "-")), version.HoldTime.TotalSeconds);
+                        Log.Information("레시피 {Name:l} v{Version}: {Temperature}도, {Steps:l}",
+                                        version.Name, version.Version, version.Temperature, version.StepsText);
                 break;
             default:
                 Log.Information("{Help:l}", HelpText);

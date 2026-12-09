@@ -321,7 +321,8 @@ namespace FabStack.Core.Tests
             Assert.Equal(new[] { "Demo" }, recipe.ProcessNames);
             Assert.Equal("Demo", recipe.SelectedProcess);
             Assert.Equal(200, recipe.Temperature);
-            Assert.Equal(new[] { true, false, true }, recipe.Gases.Select(gas => gas.IsOpen));
+            ProcessStepRowViewModel step = Assert.Single(recipe.ProcessSteps);
+            Assert.Equal(new[] { true, false, true }, step.Gases.Select(gas => gas.IsOpen));
             Assert.Equal("저장된 최신 v1", recipe.ProcessVersionText);
 
             recipe.SaveProcessCommand.Execute(null);
@@ -329,23 +330,42 @@ namespace FabStack.Core.Tests
             Assert.Single(recipes.GetVersions("Demo"));
 
             recipe.Temperature = 999;
-            recipe.HoldSeconds = 0;
+            step.Seconds = 0;
             recipe.SaveProcessCommand.Execute(null);
             Assert.True(recipe.ProcessHasError);
             Assert.Contains("온도는 0 초과 400 ℃ 이하", recipe.ProcessMessage);
-            Assert.Contains("유지 시간은 0초 초과", recipe.ProcessMessage);
+            Assert.Contains("스텝 1: 시간은 0초 초과", recipe.ProcessMessage);
             Assert.Single(recipes.GetVersions("Demo"));                 // 저장되지 않았다
 
+            // 스텝을 고치고, 하나 더 넣고, 순서를 바꾼다
             recipe.Temperature = 250;
-            recipe.HoldSeconds = 8;
-            recipe.Gases[1].IsOpen = true;
+            step.Seconds = 8;
+            step.Gases[1].IsOpen = true;
+            recipe.AddStepCommand.Execute(null);
+            ProcessStepRowViewModel added = recipe.ProcessSteps[1];
+            Assert.Equal((2, 8.0), (added.Number, added.Seconds));     // 시간은 앞 스텝 값을 물려받고 가스는 전부 닫힘
+            added.Seconds = 3;
+            added.Gases[2].IsOpen = true;
+            added.MoveUpCommand.Execute(null);
+            Assert.Equal(new[] { 1, 2 }, recipe.ProcessSteps.Select(row => row.Number));
+            Assert.Same(added, recipe.ProcessSteps[0]);
+            Assert.Equal("2스텝 · 합 11초", recipe.ProcessTotalText);
+
             recipe.SaveProcessCommand.Execute(null);
             Assert.False(recipe.ProcessHasError);
             Assert.StartsWith("저장: Demo v2", recipe.ProcessMessage);
 
             ProcessRecipe saved = recipes.GetLatest("Demo")!;
-            Assert.Equal((250, TimeSpan.FromSeconds(8), 2), (saved.Temperature, saved.HoldTime, saved.Version));
-            Assert.Equal(new[] { true, true, true }, saved.GasOpen);
+            Assert.Equal((250, "--O 3초 → OOO 8초", 2), (saved.Temperature, saved.StepsText, saved.Version));
+
+            // 스텝을 다 지우면 저장되지 않는다
+            recipe.ProcessSteps[0].RemoveCommand.Execute(null);
+            recipe.ProcessSteps[0].RemoveCommand.Execute(null);
+            recipe.SaveProcessCommand.Execute(null);
+            Assert.Contains("스텝이 없음", recipe.ProcessMessage);
+            Assert.Equal(2, recipes.GetVersions("Demo").Count);
+            recipe.SelectedProcess = null;
+            recipe.SelectedProcess = "Demo";
             Assert.Equal(200, recipes.Get("Demo", 1)!.Temperature);     // 지난 버전은 그대로
             Assert.Equal(2, recipe.ProcessVersions.Count);
             Assert.StartsWith("v2", recipe.ProcessVersions[0]);         // 최신부터
@@ -422,7 +442,7 @@ namespace FabStack.Core.Tests
             LotHistoryRow lot = Assert.Single(history.Lots);
             Assert.Equal(("LOT-1", "Demo-Lot v1", "9 / 10", "중단"), (lot.LotId, lot.Recipe, lot.Wafers, lot.ResultText));
             WaferHistoryRow wafer = Assert.Single(history.Wafers);
-            Assert.Equal(("W3", "PM1", "Demo v2", "200 ℃ · 가스 O-O · 5초", "완료"),
+            Assert.Equal(("W3", "PM1", "Demo v2", "200 ℃ · O-O 5초", "완료"),
                          (wafer.Wafer, wafer.Chamber, wafer.Recipe, wafer.Condition, wafer.ResultText));
             Assert.Contains("알람 2건, 랏 1건, 웨이퍼 1건", history.StatusText);
             Assert.False(history.IsLoading);
