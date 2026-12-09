@@ -127,6 +127,41 @@ namespace FabStack.Core.Tests
         }
 
         [Fact]
+        public void RemoteAxis_HomeThenMove_ShowsMovingAtOnce_PositionFollowsReport()
+        {
+            Connect();
+            IServoAxis axis = devices.LoadLock.Elevator;
+            Assert.Equal(AxisState.Unknown, axis.State);
+            Assert.False(axis.MoveTo(30));                              // 원점 복귀 전에는 이동 거부
+
+            Assert.True(axis.Home());
+            Assert.Equal(AxisState.Homing, axis.State);                 // 응답 전에도 바로 동작 중으로 보인다
+            RunUntil(() => axis.State == AxisState.Ready, TimeSpan.FromSeconds(2));
+
+            Assert.True(axis.MoveTo(30));
+            Assert.Equal(AxisState.Moving, axis.State);
+            Assert.Equal(30, axis.Target);
+            RunUntil(() => axis.State == AxisState.Ready, TimeSpan.FromSeconds(3));
+            Assert.Equal(30, axis.Position);
+            Assert.Equal(30, sim.Elevator.Position);
+            Assert.Null(axis.Fault);
+        }
+
+        [Fact]
+        public void RemoteAxis_TargetOutOfRange_RejectedByEquipment_BecomesFault()
+        {
+            Connect();
+            IServoAxis axis = devices.LoadLock.Elevator;
+            Assert.True(axis.Home());
+            RunUntil(() => axis.State == AxisState.Ready, TimeSpan.FromSeconds(2));
+
+            Assert.True(axis.MoveTo(9999));                             // 보내기는 한다. 범위는 축이 안다
+            RunUntil(() => axis.Fault is not null, TimeSpan.FromSeconds(1));
+            Assert.Equal(RemoteFault.CommandRejected, axis.Fault!.Code);
+            Assert.Equal(0, sim.Elevator.Position);
+        }
+
+        [Fact]
         public void ThreeWafers_AllProcessed_ThroughLink()
         {
             StartLot();
@@ -134,7 +169,8 @@ namespace FabStack.Core.Tests
             RunUntil(() => tool.LotState == LotState.Completed && tool.State == OperationState.Idle, TimeSpan.FromSeconds(300));
 
             Assert.Equal(3, tool.Cassette!.Wafers.Count(w => w.State == WaferState.Processed));
-            Assert.Equal(3, sim.Robot.Slot);                            // 슬롯 번호가 통신을 거쳐 장비 쪽 로봇까지 간다
+            Assert.Equal(AxisState.Ready, sim.Elevator.State);          // Z축 명령이 통신을 거쳐 장비 쪽 축까지 간다
+            Assert.Equal(0, sim.Elevator.Position);                     // 랏이 끝나면 로드 위치(문이 열려 있다)
             Assert.Null(tool.Fault);
         }
 

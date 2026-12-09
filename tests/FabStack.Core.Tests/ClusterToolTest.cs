@@ -23,6 +23,7 @@ namespace FabStack.Core.Tests
         private readonly Dictionary<string, SimValve> gates = new();   // PM 이름 → 슬롯 게이트 (이상 상황 주입용)
         private readonly CapturingHistory history = new();
 
+        private SimServoAxis elevator = null!;
         private LoadLock loadLock = null!;
         private TransferModule tm = null!;
         private ProcessChamber pm1 = null!;
@@ -75,7 +76,11 @@ namespace FabStack.Core.Tests
         {
             TransitionTimeouts moduleTimeouts = new TransitionTimeouts(Aborting: TimeSpan.FromSeconds(1));
 
-            loadLock = new LoadLock("LL", Valve("LL.AtmGate"), Valve("LL.VacGate"), Chamber("LL"), mode, moduleTimeouts, clock, scanCycle);
+            // 원점 0 = 로드 위치, 슬롯 n = 20 + (n-1) x 10 mm. 1000 mm/s라 슬롯 한 칸이 한 스캔
+            elevator = new SimServoAxis("LL.Elevator", initPosition: 0, speed: 1000, minPosition: 0, maxPosition: 300,
+                                        DeviceTimeout, Scan, clock, scanCycle);
+            loadLock = new LoadLock("LL", Valve("LL.AtmGate"), Valve("LL.VacGate"), Chamber("LL"),
+                                    elevator, ElevatorSetpoints.Default, slotCount, mode, moduleTimeouts, clock, scanCycle);
 
             SimRobot robot = new SimRobot("TM.Robot", RobotState.Unknown, hasWafer: false, Working, DeviceTimeout, clock, scanCycle);
             tm = new TransferModule("TM", robot, Chamber("TM"), mode, moduleTimeouts, clock, scanCycle);
@@ -305,6 +310,72 @@ namespace FabStack.Core.Tests
             Assert.All(Cassette.Wafers, w => Assert.Equal(WaferState.Processed, w.State));
             Assert.True(pm1.ProcessCount > 0);                          // 자동 웨이퍼는 비어 있는 PM1도 쓴다
             Assert.Equal(6, pm1.ProcessCount + pm2.ProcessCount);
+        }
+
+        // 로봇은 상하 축이 없다. 로봇이 LL에 들어가 있는 동안에는 항상 그 웨이퍼의 슬롯이 로봇 높이에 맞춰져 있고 Z축은 서 있어야 한다
+        [Fact]
+        public void Transfers_LoadLockIndexesSlotBeforeRobotEnters_AndElevatorHoldsStillMeanwhile()
+        {
+            Build(slotCount: 6);
+            RobotStation ll = new RobotStation("LL");
+            List<int> visited = new();
+            List<string> violations = new();
+            int? pickedFrom = null;                                     // 로봇이 빈손으로 LL에 들어갔을 때 맞춰져 있던 슬롯
+            scanCycle.Register(() =>
+            {
+                if (tm.Robot.Target != ll) return;
+
+                int? slot = loadLock.SlotAtTransferLevel;
+                if (slot is null) { violations.Add("슬롯 위치가 아닌데 로봇이 LL에 있음"); return; }
+                if (!elevator.StandStill) violations.Add("로봇이 LL에 있는데 Z축이 움직임");
+                if (elevator.MovePermissive.IsAllowed) violations.Add("로봇이 LL에 있는데 Z축 이동이 허용됨");
+                if (visited.Count == 0 || visited[^1] != slot.Value) visited.Add(slot.Value);
+                if (!tm.Robot.HasWafer) pickedFrom = slot;
+            });
+            StartTool();
+            Assert.Contains("LL.Elevator 슬롯 위치 아님", tm.Robot.AccessPermissive(ll).BlockedReasons);     // 로드 위치에서는 로봇이 못 들어온다
+
+            StartLot(TestLots.Job(new[] { 2, 4, 5 }, TestLots.Process()));
+            RunUntil(() => tool.CarriedWafer is not null, TimeSpan.FromSeconds(30));
+            Assert.Equal(2, tool.CarriedWafer!.Id);                     // 아래 슬롯부터
+            Assert.Equal(2, pickedFrom);                                // 2번 슬롯을 맞춰 놓고 집었다
+
+            RunLotToEnd(TimeSpan.FromSeconds(120));
+
+            Assert.Empty(violations);
+            Assert.Equal(new[] { 2, 4, 5 }, visited.Distinct().OrderBy(slot => slot));   // 웨이퍼가 있는 슬롯만 다녀갔다
+            Assert.All(Cassette.Wafers, wafer => Assert.Same(wafer, Cassette.Slots[wafer.Id - 1]));   // 전부 자기 슬롯으로 돌아왔다
+            Assert.True(loadLock.AtLoadPosition);                       // 랏이 끝나면 로드 위치로 내려 문을 연다
+            Assert.Equal(ValveState.Opened, loadLock.AtmGate.State);
+            Assert.Null(tool.Fault);
+        }
+
+        // Z축 고장: LL이 서고 장비가 Abort한다. 조치 후 Home(원점 복귀) → Run으로 웨이퍼를 회수한다
+        [Fact]
+        public void ElevatorNoResponse_ToolAborts_AfterClear_HomeAndRunRecoverWafers()
+        {
+            Build(slotCount: 5);
+            StartTool();
+            StartLot(TestLots.Job(3, TestLots.Process()));
+            RunUntil(() => pm1.Wafer is not null, TimeSpan.FromSeconds(30));    // 1번이 PM1에 들어갔다. 다음은 2번 슬롯으로 Z 이동
+
+            elevator.RespondsToCommand = false;
+            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(30));
+            Assert.Equal("LL.Elevator", tool.Fault!.Source);
+            Assert.True(tool.Recovering);
+
+            elevator.RespondsToCommand = true;
+            tool.ClearFault();
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
+            Assert.Equal(AxisState.Ready, elevator.State);
+            Assert.True(tool.Run());
+            RunLotToEnd(TimeSpan.FromSeconds(60));
+
+            Assert.True(Cassette.IsFull);
+            Assert.False(tm.Robot.HasWafer);
+            Assert.Equal(LotResult.Aborted, Assert.Single(history.Lots).Result);
+            Assert.Null(tool.Fault);
         }
 
         // 웨이퍼마다 자기 Process 레시피(시작 시점 버전)로 공정하고 이력에 남긴다

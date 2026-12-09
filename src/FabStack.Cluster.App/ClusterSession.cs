@@ -63,7 +63,7 @@ namespace FabStack.Cluster.App
             stations.AddRange(tool.ProcessChambers.Select(pm => pm.Name));
 
             LoadLock ll = tool.LoadLock;
-            Register(ll.Name, Valve(ll.AtmGate), Valve(ll.VacGate));
+            Register(ll.Name, Valve(ll.AtmGate), Valve(ll.VacGate), Elevator(ll));
             Register(ll.Name, Vacuum(ll.Chamber));
 
             TransferModule tm = tool.TransferModule;
@@ -181,8 +181,12 @@ namespace FabStack.Cluster.App
         private static CommandResult Result(string name, bool accepted) =>
             new CommandResult(accepted, accepted ? $"{name} 수락" : $"{name} 거부");
 
-        private static string Title(DeviceCommand command) =>
-            command.Station is null ? $"{command.Device} {command.Action}" : $"{command.Device} {command.Action} {command.Station}";
+        private static string Title(DeviceCommand command) => command.Action switch
+        {
+            DeviceAction.MoveToLoad => $"{command.Device} 로드 위치로",
+            DeviceAction.MoveToSlot => $"{command.Device} 슬롯 {command.Target:F0} 위치로",
+            _ => command.Station is null ? $"{command.Device} {command.Action}" : $"{command.Device} {command.Action} {command.Station}"
+        };
 
         // 스캔 사이에서 불린다
         private ClusterSnapshot Capture()
@@ -223,7 +227,9 @@ namespace FabStack.Cluster.App
                 Tool: new ToolSnapshot(tool.State, tool.CurrentStep?.Name, Describe(tool.Fault), tool.CanHome, tool.CanRun, tool.CanStop,
                                        string.Join(" | ", tool.RunBlockedReasons)),
                 Lot: lot,
-                LoadLock: new LoadLockSnapshot(Module(ll, ll.Chamber, null), Gate(ll.AtmGate), Gate(ll.VacGate)),
+                LoadLock: new LoadLockSnapshot(Module(ll, ll.Chamber, null), Gate(ll.AtmGate), Gate(ll.VacGate),
+                                               new ElevatorSnapshot(ll.Elevator.State, ll.Elevator.Position, ll.SlotAtTransferLevel,
+                                                                    ll.AtLoadPosition, ll.Elevator.Fault is not null)),
                 Transfer: new TransferSnapshot(Module(tm, tm.Chamber, carried), tm.Robot.State, tm.Robot.HasWafer,
                                                tm.Robot.Fault is not null, tm.Robot.Target?.Name),
                 Chambers: tool.ProcessChambers.Select(pm => new ProcessChamberSnapshot(
@@ -337,6 +343,36 @@ namespace FabStack.Cluster.App
             return new DeviceEntry(robot.Name, DeviceKind.Robot,
                                    () => robot.State + (robot.HasWafer ? " (웨이퍼 있음)" : "") + (robot.Target is null ? "" : $" → {robot.Target.Name}"),
                                    () => robot.Fault, list);
+        }
+
+        // LL 카세트 엘리베이터(Z축). 위치를 숫자로 넣지 않고 정해진 자리(로드 위치, 슬롯 n)로만 보낸다
+        private DeviceEntry Elevator(LoadLock ll)
+        {
+            IServoAxis axis = ll.Elevator;
+            string? NotHomed() => axis.State is AxisState.Ready or AxisState.Moving ? null : "원점 복귀 전 (Home 먼저)";
+
+            bool MoveToSlot(double? target)
+            {
+                if (target is not double number || number != Math.Floor(number)) return false;
+                if (number < 1 || number > ll.SlotCount) return false;
+                return axis.MoveTo(ll.Positions.SlotPosition((int)number));
+            }
+
+            string State()
+            {
+                string position = double.IsNaN(axis.Position) ? "-" : $"{axis.Position:F1} mm";
+                string place = ll.SlotAtTransferLevel is int slot ? $" (슬롯 {slot})" : ll.AtLoadPosition ? " (로드 위치)" : "";
+                return $"{axis.State} {position}{place}";
+            }
+
+            return new DeviceEntry(axis.Name, DeviceKind.Axis, State, () => axis.Fault, new[]
+            {
+                Action(axis, new DeviceCommand(axis.Name, DeviceAction.Home), "Home", axis.MovePermissive, _ => axis.Home()),
+                Action(axis, new DeviceCommand(axis.Name, DeviceAction.MoveToLoad), "로드 위치", axis.MovePermissive,
+                       _ => axis.MoveTo(ll.Positions.LoadPosition), NotHomed),
+                Action(axis, new DeviceCommand(axis.Name, DeviceAction.MoveToSlot), "슬롯으로", axis.MovePermissive, MoveToSlot, NotHomed),
+                Action(axis, new DeviceCommand(axis.Name, DeviceAction.Stop), "Stop", null, _ => axis.Stop())
+            });
         }
 
         private DeviceEntry[] Vacuum(VacuumChamber chamber) =>

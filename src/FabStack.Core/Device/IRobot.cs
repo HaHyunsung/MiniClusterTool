@@ -11,7 +11,9 @@
         Ready = 3       // 암을 접고 대기 중
     }
 
-    // 싱글 암 반송 로봇. 명령은 즉시 bool(수용 여부), 완료는 State로 확인
+    // 싱글 암 반송 로봇(회전 + 신축). 상하 축이 없어 스테이션마다 드나드는 높이가 하나다.
+    // 카세트처럼 여러 장이 놓이는 스테이션은 그쪽에서 원하는 슬롯을 로봇 높이에 맞춰 준다(LL의 Z축).
+    // 명령은 즉시 bool(수용 여부), 완료는 State로 확인
     public interface IRobot : IFaultSource, IStandStill
     {
         string Name { get; }                // 명칭
@@ -23,8 +25,7 @@
         Permissive AccessPermissive(RobotStation station);  // 스테이션별 진입 허용 여부 (게이트 열림 등)
 
         bool Home();                        // Home 명령 - 반환값으로 명령 수용 여부 반환
-        // slot: 스테이션 안의 자리 번호(1부터). 카세트처럼 여러 장이 놓이는 스테이션에서 쓴다. 한 장짜리 스테이션은 1
-        bool Pick(RobotStation station, int slot = 1);    // 스테이션에서 웨이퍼를 집는다. 암이 비어 있어야 한다
-        bool Place(RobotStation station, int slot = 1);   // 스테이션에 웨이퍼를 놓는다. 암에 웨이퍼가 있어야 한다
+        bool Pick(RobotStation station);    // 스테이션에서 웨이퍼를 집는다. 암이 비어 있어야 한다
+        bool Place(RobotStation station);   // 스테이션에 웨이퍼를 놓는다. 암에 웨이퍼가 있어야 한다
     }
 }

@@ -11,6 +11,7 @@ namespace FabStack.Cluster
     // 랏 흐름 (카세트는 LL 안에 통째로 들어간다)
     //   Run(자동 운전) → LL 대기측 문 열림 → 투입(LoadLot) → 시작(StartLot, Lot 레시피 검증)
     //   → 문 닫고 LL 펌핑(한 번) → 웨이퍼를 한 장씩 LL 슬롯 ↔ PM 이송·공정 (LL은 계속 진공)
+    //     이송마다 LL이 Z축으로 그 슬롯을 로봇 높이에 맞춘 뒤 게이트를 연다
     //   → 전부 돌아오면 LL 벤트(한 번)·문 열림 → 배출(UnloadLot) → 다음 랏 투입 대기
     //
     // 웨이퍼 흐름 규칙
@@ -116,6 +117,7 @@ namespace FabStack.Cluster
             // 모듈 간 인터락: TM과 이웃 챔버 사이 게이트마다 연결
             loadLockStation = new RobotStation(loadLock.Name);
             ClusterInterlocks.ConnectGate(transferModule, loadLockStation, loadLock.VacGate);
+            ClusterInterlocks.ConnectElevator(transferModule, loadLockStation, loadLock);
             foreach (ProcessChamber pm in processChambers)
             {
                 RobotStation station = new RobotStation(pm.Name);
@@ -395,27 +397,41 @@ namespace FabStack.Cluster
 
         private bool RequestMove(Wafer wafer, ProcessChamber pm, bool toChamber)
         {
+            if (loadLock.SlotAtTransferLevel != wafer.Id) return false;     // 다른 슬롯이 로봇 높이에 있으면 다른 웨이퍼를 건드린다
+
             RobotStation station = chamberStations[pm];
             int baseline = transferModule.TransferCount;
             bool accepted = toChamber
-                ? transferModule.RequestTransfer(loadLockStation, station, pickSlot: wafer.Id)
-                : transferModule.RequestTransfer(station, loadLockStation, placeSlot: wafer.Id);
+                ? transferModule.RequestTransfer(loadLockStation, station)
+                : transferModule.RequestTransfer(station, loadLockStation);
             if (accepted) move = new Move(wafer, pm, toChamber, baseline);
             return accepted;
         }
 
         private bool RequestReturn(Move interrupted)
         {
+            if (loadLock.SlotAtTransferLevel != interrupted.Wafer.Id) return false;
+
             int baseline = transferModule.TransferCount;
-            if (!transferModule.RequestPlace(loadLockStation, interrupted.Wafer.Id)) return false;
+            if (!transferModule.RequestPlace(loadLockStation)) return false;
 
             move = new Move(interrupted.Wafer, interrupted.Chamber, toChamber: false, baseline, MoveStage.OnArm);
             return true;
         }
 
+        // LL이 Z축으로 그 슬롯을 로봇 높이에 맞춘다. 로봇은 높이가 하나라 슬롯을 고르지 못한다.
+        // 게이트를 열기 전에(= 로봇이 들어올 수 없을 때) 먼저 맞춰 둔다. 이미 그 슬롯이면 바로 지나간다
+        private IEnumerable<Step> IndexSlot(int slot)
+        {
+            yield return WaitFor($"{loadLock.Name} 대기", () => !loadLock.Busy);
+            yield return new Step($"{loadLock.Name} 슬롯 {slot} 위치 요청", Action: () => loadLock.RequestIndex(slot));
+            yield return WaitFor($"{loadLock.Name} 슬롯 {slot} 위치 대기", () => !loadLock.Busy);
+        }
+
         // LL 슬롯 → PM. 공정 요청은 여기서 하지 않는다(Running이 "PM 안의 공정 전 웨이퍼"를 보고 한다)
         private IEnumerable<Step> MoveToChamber(ProcessChamber pm, Wafer wafer)
         {
+            foreach (Step step in IndexSlot(wafer.Id)) yield return step;
             foreach (Step step in OpenGates(pm)) yield return step;
             yield return new Step($"{loadLock.Name} 슬롯 {wafer.Id} → {pm.Name} 이송 요청", Action: () => RequestMove(wafer, pm, toChamber: true));
             yield return WaitFor("이송 완료 대기", () => !transferModule.Busy);
@@ -427,6 +443,7 @@ namespace FabStack.Cluster
         {
             Wafer wafer = pm.Wafer!;
 
+            foreach (Step step in IndexSlot(wafer.Id)) yield return step;
             foreach (Step step in OpenGates(pm)) yield return step;
             yield return new Step($"{pm.Name} → {loadLock.Name} 슬롯 {wafer.Id} 이송 요청", Action: () => RequestMove(wafer, pm, toChamber: false));
             yield return WaitFor("이송 완료 대기", () => !transferModule.Busy);
@@ -436,6 +453,7 @@ namespace FabStack.Cluster
         // 중단된 이송으로 로봇이 들고 있는 웨이퍼를 LL의 원래 슬롯에 내려놓는다
         private IEnumerable<Step> ReturnFromArm(Move interrupted)
         {
+            foreach (Step step in IndexSlot(interrupted.Wafer.Id)) yield return step;
             yield return new Step($"{loadLock.Name} 진공측 열기 요청", Action: loadLock.RequestOpenVacGate);
             yield return WaitFor("게이트 열림 대기", () => loadLock.VacGate.State == ValveState.Opened && !loadLock.Busy);
             yield return new Step($"로봇 → {loadLock.Name} 슬롯 {interrupted.Wafer.Id} 회수 요청", Action: () => RequestReturn(interrupted));

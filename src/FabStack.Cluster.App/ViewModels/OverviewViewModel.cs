@@ -51,6 +51,8 @@ namespace FabStack.Cluster.App.ViewModels
         private HeaterState heater;
         private bool isProcessing;
         private int processCount;
+        private string elevatorText = "";
+        private string elevatorPlaceText = "";
         #endregion
 
         #region Properties
@@ -81,6 +83,10 @@ namespace FabStack.Cluster.App.ViewModels
         public GateViewModel AtmGate { get; } = new();
         public GateViewModel VacGate { get; } = new();
 
+        // LL: 카세트 엘리베이터(Z축)
+        public string ElevatorText { get => elevatorText; private set => SetProperty(ref elevatorText, value); }                   // 현재 위치 "40.0 mm"
+        public string ElevatorPlaceText { get => elevatorPlaceText; private set => SetProperty(ref elevatorPlaceText, value); }    // "슬롯 3", "로드 위치", "이동 중" 등
+
         // PM
         public ObservableCollection<GateViewModel> GasValves { get; } = new();
         public string VacuumText { get => vacuumText; private set => SetProperty(ref vacuumText, value); }           // "대기", "저진공", "고진공"
@@ -97,6 +103,17 @@ namespace FabStack.Cluster.App.ViewModels
             Apply(snapshot.Module, showWafer: false);       // LL에는 낱장이 아니라 카세트가 들어간다(OverviewViewModel.Slots)
             AtmGate.Apply(snapshot.AtmGate);
             VacGate.Apply(snapshot.VacGate);
+
+            ElevatorSnapshot z = snapshot.Elevator;
+            ElevatorText = double.IsNaN(z.Position) ? "- mm" : $"{z.Position:F1} mm";
+            ElevatorPlaceText = z.Faulted ? "Fault"
+                : z.State switch
+                {
+                    AxisState.Homing => "원점 복귀 중",
+                    AxisState.Moving => "이동 중",
+                    AxisState.Ready => z.Slot is int slot ? $"슬롯 {slot}" : z.AtLoadPosition ? "로드 위치" : "정지",
+                    _ => double.IsNaN(z.Position) ? "-" : "원점 복귀 전"
+                };
         }
 
         public void Apply(TransferSnapshot snapshot) => Apply(snapshot.Module, showWafer: false);
@@ -210,10 +227,12 @@ namespace FabStack.Cluster.App.ViewModels
         private bool isPresent;
         private WaferState state;
         private string detail = "";
+        private bool isAtRobotLevel;
         #endregion
 
         #region Properties
         public int Number { get; }
+        public bool IsAtRobotLevel { get => isAtRobotLevel; set => SetProperty(ref isAtRobotLevel, value); }   // Z축이 이 슬롯을 로봇 높이에 맞춰 놓았다
         public bool HasWafer { get => hasWafer; private set => SetProperty(ref hasWafer, value); }         // false면 빈 슬롯
         public bool IsPresent { get => isPresent; private set => SetProperty(ref isPresent, value); }      // false면 장비 안에 나가 있다
         public WaferState State { get => state; private set => SetProperty(ref state, value); }
@@ -304,7 +323,10 @@ namespace FabStack.Cluster.App.ViewModels
                     Slots.Add(new SlotViewModel(slots[i].Number));
             }
             foreach (SlotViewModel slot in Slots)
+            {
                 slot.Apply(slots[slot.Number - 1]);
+                slot.IsAtRobotLevel = snapshot.LoadLock.Elevator.Slot == slot.Number;
+            }
 
             int wafers = slots.Count(slot => slot.HasWafer);
             int inCassette = slots.Count(slot => slot.HasWafer && slot.Present);

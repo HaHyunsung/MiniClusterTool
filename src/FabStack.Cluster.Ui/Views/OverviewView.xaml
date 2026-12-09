@@ -86,6 +86,11 @@
                             <Ellipse Style="{StaticResource LegendDot}" Fill="#D64545" />
                             <TextBlock Style="{StaticResource LegendText}" Text="중단" />
                         </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="8,1,0,1">
+                            <TextBlock Style="{StaticResource LegendTitle}" Text="카세트" />
+                            <Polygon Points="0,1 6,5 0,9" Fill="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="Z축이 로봇 높이에 맞춘 슬롯" />
+                        </StackPanel>
                     </WrapPanel>
                 </Border>
 
@@ -151,7 +156,7 @@
                         <controls:ModuleTag Canvas.Left="158" Canvas.Top="12" DataContext="{Binding Chambers[0]}" ShowHeater="True" />
                         <controls:ModuleTag Canvas.Left="928" Canvas.Top="12" DataContext="{Binding Chambers[1]}" ShowHeater="True" />
                         <controls:ModuleTag Canvas.Left="336" Canvas.Top="326" DataContext="{Binding Transfer}" />
-                        <controls:ModuleTag Canvas.Left="366" Canvas.Top="474" DataContext="{Binding LoadLock}" />
+                        <controls:ModuleTag Canvas.Left="366" Canvas.Top="474" DataContext="{Binding LoadLock}" ShowElevator="True" />
 
                         <!-- LL 카세트의 슬롯별 내용: LL 표시창 왼쪽 -->
                         <controls:CassettePanel Canvas.Left="216" Canvas.Top="420" />

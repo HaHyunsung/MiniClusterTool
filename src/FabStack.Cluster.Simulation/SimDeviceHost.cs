@@ -69,13 +69,27 @@ namespace FabStack.Cluster.Simulation
                         State = heater.State.ToString(), Value = heater.Temperature, Setpoint = heater.Target, Fault = Describe(heater.Fault)
                     });
 
+            foreach (SimServoAxis axis in sim.Axes.Values)
+                Add(axis.Name, axis,
+                    (command, argument) => command switch
+                    {
+                        "Home" => axis.Home(),
+                        "Move" => double.TryParse(argument, NumberStyles.Float, CultureInfo.InvariantCulture, out double position) && axis.MoveTo(position),
+                        "Stop" => axis.Stop(),
+                        _ => false
+                    },
+                    () => new DeviceStatus
+                    {
+                        State = axis.State.ToString(), Value = axis.Position, Setpoint = axis.Target, Fault = Describe(axis.Fault)
+                    });
+
             SimRobot robot = sim.Robot;
             Add(robot.Name, robot,
                 (command, argument) => command switch
                 {
                     "Home" => robot.Home(),
-                    "Pick" => TryParseStation(argument, out RobotStation? pickFrom, out int pickSlot) && robot.Pick(pickFrom!, pickSlot),
-                    "Place" => TryParseStation(argument, out RobotStation? placeTo, out int placeSlot) && robot.Place(placeTo!, placeSlot),
+                    "Pick" => !string.IsNullOrEmpty(argument) && robot.Pick(new RobotStation(argument)),
+                    "Place" => !string.IsNullOrEmpty(argument) && robot.Place(new RobotStation(argument)),
                     _ => false
                 },
                 () => new DeviceStatus
@@ -96,21 +110,6 @@ namespace FabStack.Cluster.Simulation
         }
 
         private static string? Describe(Fault? fault) => fault is null ? null : $"{fault.Code}: {fault.Message}";
-
-        // 로봇 명령 인자 "스테이션:슬롯". 슬롯이 없으면 1
-        private static bool TryParseStation(string? argument, out RobotStation? station, out int slot)
-        {
-            station = null;
-            slot = 1;
-            if (string.IsNullOrEmpty(argument)) return false;
-
-            string[] parts = argument.Split(':');
-            if (parts.Length > 2 || parts[0].Length == 0) return false;
-            if (parts.Length == 2 && !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out slot)) return false;
-
-            station = new RobotStation(parts[0]);
-            return true;
-        }
 
         // ClearFault는 모든 장치 공통. Fault가 없는 장치는 건드리지 않는다(동작 중인 타이머를 지우지 않도록)
         private bool Execute(string device, string command, string? argument)

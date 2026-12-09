@@ -169,10 +169,10 @@ namespace FabStack.Core.Tests
             Assert.True(pmGate.Open());
             RunUntil(() => llGate.State == ValveState.Opened && pmGate.State == ValveState.Opened, TimeSpan.FromSeconds(1));
 
-            Assert.False(tm.RequestPlace(LL, 3));                       // 암이 비어 있다
+            Assert.False(tm.RequestPlace(LL));                          // 암이 비어 있다
 
             // 집은 직후에 Abort해서 웨이퍼를 든 채 멈춘 상황을 만든다
-            Assert.True(tm.RequestTransfer(LL, PM1, pickSlot: 3));
+            Assert.True(tm.RequestTransfer(LL, PM1));
             RunUntil(() => robot.HasWafer, TimeSpan.FromSeconds(1));
             Assert.True(tm.Abort());
             RunUntil(() => tm.State == OperationState.Aborted && robot.State != RobotState.Moving, TimeSpan.FromSeconds(2));
@@ -184,13 +184,12 @@ namespace FabStack.Core.Tests
             Assert.True(tm.Run());
             RunUntil(() => tm.State == OperationState.Idle && !tm.Busy, TimeSpan.FromSeconds(6));
 
-            Assert.True(tm.RequestPlace(LL, 3));
+            Assert.True(tm.RequestPlace(LL));
             Assert.Null(tm.Source);
             Assert.True(tm.TransferRequested);
             RunUntil(() => !tm.TransferRequested, TimeSpan.FromSeconds(2));
 
             Assert.False(robot.HasWafer);
-            Assert.Equal(3, robot.Slot);
             Assert.Equal(before + 1, tm.TransferCount);
             Assert.Null(tm.Fault);
         }

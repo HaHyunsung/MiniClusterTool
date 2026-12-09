@@ -12,7 +12,8 @@ namespace FabStack.Cluster.App
         Pump,
         Sensor,
         Heater,
-        Robot
+        Robot,
+        Axis
     }
 
     public enum DeviceAction
@@ -25,7 +26,9 @@ namespace FabStack.Cluster.App
         Off,
         Home,
         Pick,
-        Place
+        Place,
+        MoveToLoad,     // 축: 로드 위치로
+        MoveToSlot      // 축: 지정 슬롯 위치로 (Target = 슬롯 번호)
     }
 
     // 챔버의 진공 단계. 화면이 챔버 테두리 색으로 보여 준다
@@ -46,7 +49,7 @@ namespace FabStack.Cluster.App
         Stop
     }
 
-    // 수동 조작 한 건. Station은 로봇 Pick/Place, Target은 히터 On에만 쓴다
+    // 수동 조작 한 건. Station은 로봇 Pick/Place, Target은 히터 On(목표 온도)과 축 MoveToSlot(슬롯 번호)에만 쓴다
     public sealed record DeviceCommand(string Device, DeviceAction Action, string? Station = null, double? Target = null);
 
     // 명령 결과. 거부면 Message에 사유
@@ -74,7 +77,10 @@ namespace FabStack.Cluster.App
         WaferState? WaferState,
         IReadOnlyList<DeviceSnapshot> Devices);
 
-    public sealed record LoadLockSnapshot(ModuleSnapshot Module, GateSnapshot AtmGate, GateSnapshot VacGate);
+    // LL 카세트 엘리베이터(Z축). Slot은 지금 로봇 높이에 맞춰진 슬롯 번호(정지해 있고 슬롯 위치일 때만)
+    public sealed record ElevatorSnapshot(AxisState State, double Position, int? Slot, bool AtLoadPosition, bool Faulted);
+
+    public sealed record LoadLockSnapshot(ModuleSnapshot Module, GateSnapshot AtmGate, GateSnapshot VacGate, ElevatorSnapshot Elevator);
 
     // Module.WaferId는 로봇 암 위 웨이퍼 번호(이송 요청으로 집은 경우에만 안다)
     public sealed record TransferSnapshot(ModuleSnapshot Module, RobotState Robot, bool RobotHasWafer, bool RobotFaulted, string? RobotTarget);

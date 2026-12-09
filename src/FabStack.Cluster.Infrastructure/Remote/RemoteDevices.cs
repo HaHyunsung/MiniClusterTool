@@ -141,6 +141,65 @@ namespace FabStack.Cluster.Infrastructure
         #endregion
     }
 
+    // 위치는 Value, 목표 위치는 Setpoint로 받는다
+    public sealed class RemoteServoAxis : RemoteDevice, IServoAxis
+    {
+        #region Fields
+        private AxisState moving = AxisState.Unknown;
+        private double commandedTarget;
+        #endregion
+
+        #region Properties
+        public Permissive MovePermissive { get; } = new();
+        public AxisState State => Fault is not null ? AxisState.Unknown : AwaitingAck ? moving : ReportedState(AxisState.Unknown);
+        public double Position => Reported?.Value ?? double.NaN;
+        public double Target => AwaitingAck ? commandedTarget : Reported?.Setpoint ?? commandedTarget;
+        public bool StandStill => State is not (AxisState.Homing or AxisState.Moving);
+        #endregion
+
+        #region Constructor
+        public RemoteServoAxis(string name, RemoteEquipment equipment, TimeSpan timeout, IClock clock, IScanCycle scanCycle)
+            : base(name, equipment, timeout, clock, scanCycle) { }
+        #endregion
+
+        #region Methods
+        public bool Home()
+        {
+            if (!MovePermissive.IsAllowed || Fault is not null) return false;
+            if (State == AxisState.Homing) return true;
+            if (State == AxisState.Moving) return false;
+            if (!Send("Home", completion: IsReady)) return false;
+
+            moving = AxisState.Homing;
+            commandedTarget = 0;
+            return true;
+        }
+
+        // 범위(소프트 리밋) 검사는 축이 한다. 벗어나면 명령 거부로 돌아온다
+        public bool MoveTo(double position)
+        {
+            if (!MovePermissive.IsAllowed || Fault is not null) return false;
+            if (State is AxisState.Unknown or AxisState.Homing) return false;
+            if (State == AxisState.Moving) return position == Target;
+            if (!Send("Move", position.ToString("R", CultureInfo.InvariantCulture), completion: IsReady)) return false;
+
+            moving = AxisState.Moving;
+            commandedTarget = position;
+            return true;
+        }
+
+        public bool Stop()
+        {
+            if (Fault is not null) return false;
+            if (StandStill) return true;
+
+            return Send("Stop");        // 응답이 올 때까지는 하던 동작 상태로 보인다
+        }
+
+        private bool IsReady() => ReportedState(AxisState.Unknown) == AxisState.Ready;
+        #endregion
+    }
+
     public sealed class RemoteRobot : RemoteDevice, IRobot
     {
         #region Fields
@@ -186,25 +245,24 @@ namespace FabStack.Cluster.Infrastructure
             return true;
         }
 
-        public bool Pick(RobotStation station, int slot = 1)
+        public bool Pick(RobotStation station)
         {
             if (HasWafer) return false;
-            return Move("Pick", station, slot);
+            return Move("Pick", station);
         }
 
-        public bool Place(RobotStation station, int slot = 1)
+        public bool Place(RobotStation station)
         {
             if (!HasWafer) return false;
-            return Move("Place", station, slot);
+            return Move("Place", station);
         }
 
-        // 명령 인자는 "스테이션:슬롯" (예: "LL:3")
-        private bool Move(string command, RobotStation station, int slot)
+        // 명령 인자는 스테이션 이름 (예: "LL")
+        private bool Move(string command, RobotStation station)
         {
             if (Fault is not null || State != RobotState.Ready) return false;
-            if (slot < 1) return false;
             if (!AccessPermissive(station).IsAllowed) return false;
-            if (!Send(command, $"{station.Name}:{slot}", completion: IsReady)) return false;
+            if (!Send(command, station.Name, completion: IsReady)) return false;
 
             moving = RobotState.Moving;
             commandedTarget = station;

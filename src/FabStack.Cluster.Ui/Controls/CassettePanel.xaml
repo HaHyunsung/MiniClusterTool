@@ -8,6 +8,7 @@
              Width="136">
     <!-- LL 안의 카세트: 슬롯을 옆에서 본 모습. DataContext: OverviewViewModel.
          채워진 칸 = 슬롯에 있음, 빈 테두리 = 장비 안에 나가 있음, 점선 = 웨이퍼가 없는 슬롯.
+         번호 왼쪽의 세모 = Z축이 지금 로봇 높이에 맞춰 놓은 슬롯(로봇이 드나드는 슬롯).
          칸에 마우스를 올리면 그 웨이퍼의 레시피와 챔버가 나온다. 슬롯 수에 따라 높이가 정해진다 -->
     <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="4">
         <StackPanel>
@@ -22,11 +23,16 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal" Height="16" Background="Transparent" ToolTip="{Binding Detail}">
-                            <TextBlock Text="{Binding Number}" Width="18" TextAlignment="Right" Margin="0,0,6,0"
+                            <!-- 로봇 높이에 맞춰진 슬롯 표시 -->
+                            <Grid Width="8" Height="10" VerticalAlignment="Center">
+                                <Polygon Points="0,1 6,5 0,9" Fill="{StaticResource InkBrush}" ToolTip="로봇 높이 (Z축이 맞춰 놓은 슬롯)"
+                                         Visibility="{Binding IsAtRobotLevel, Converter={StaticResource BoolToVisibility}}" />
+                            </Grid>
+                            <TextBlock Text="{Binding Number}" Width="14" TextAlignment="Right" Margin="0,0,5,0"
                                        Style="{StaticResource SmallLabel}" VerticalAlignment="Center" />
-                            <Grid Width="96" Height="10" VerticalAlignment="Center">
+                            <Grid Width="93" Height="10" VerticalAlignment="Center">
                                 <!-- 웨이퍼가 없는 슬롯 -->
-                                <Line X1="2" Y1="5" X2="94" Y2="5" Stroke="{StaticResource LineBrush}" StrokeThickness="1" StrokeDashArray="3 3" />
+                                <Line X1="2" Y1="5" X2="91" Y2="5" Stroke="{StaticResource LineBrush}" StrokeThickness="1" StrokeDashArray="3 3" />
                                 <!-- 웨이퍼 -->
                                 <Rectangle RadiusX="2" RadiusY="2" StrokeThickness="1.5"
                                            Stroke="{Binding State, Converter={StaticResource StatusBrush}}"

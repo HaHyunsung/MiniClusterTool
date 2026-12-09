@@ -12,7 +12,7 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- 히터 목표 온도 + 안내 (모드 전환은 메인 창 상단바) -->
+        <!-- 히터 목표 온도, Z축 슬롯 번호 + 안내 (모드 전환은 메인 창 상단바) -->
         <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}"
                 BorderThickness="1" Padding="12,8" Margin="0,0,0,8">
             <StackPanel Orientation="Horizontal">
@@ -20,6 +20,11 @@
                 <TextBox Text="{Binding HeaterTarget}" Width="70" Height="26"
                          VerticalContentAlignment="Center" TextAlignment="Right" />
                 <TextBlock Text="℃" VerticalAlignment="Center" Margin="4,0,0,0" />
+
+                <TextBlock Text="LL Z축 슬롯" VerticalAlignment="Center" Margin="24,0,8,0" />
+                <TextBox Text="{Binding ElevatorSlot}" Width="44" Height="26"
+                         VerticalContentAlignment="Center" TextAlignment="Right" ToolTip="LL.Elevator의 [슬롯으로] 버튼이 이 번호의 슬롯으로 보냅니다" />
+                <TextBlock Text="번" VerticalAlignment="Center" Margin="4,0,0,0" />
 
                 <TextBlock VerticalAlignment="Center" Margin="28,0,0,0" Foreground="{StaticResource SubtleBrush}">
                     <TextBlock.Style>

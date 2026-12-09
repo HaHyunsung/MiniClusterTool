@@ -195,6 +195,13 @@ namespace FabStack.Core.Tests
             heater.Actions.Single(action => action.Label == "On").Command.Execute(null);
             Assert.Equal(new DeviceCommand("PM1.Heater", DeviceAction.On, Target: 150), Assert.Single(session.DeviceCommands));
 
+            // Z축 "슬롯으로"는 입력한 슬롯 번호를 실어 보낸다
+            session.DeviceCommands.Clear();
+            manual.ElevatorSlot = 7;
+            DeviceViewModel elevator = manual.Modules[0].Devices.Single(device => device.Name == "LL.Elevator");
+            elevator.Actions.Single(action => action.Label == "MoveToSlot").Command.Execute(null);
+            Assert.Equal(new DeviceCommand("LL.Elevator", DeviceAction.MoveToSlot, Target: 7), Assert.Single(session.DeviceCommands));
+
             // 모드 전환은 메인 창 상단바: 지금 모드의 반대쪽만 누를 수 있다
             Assert.True(main.IsManual);
             Assert.False(main.ToManualCommand.CanExecute(null));
@@ -568,9 +575,12 @@ namespace FabStack.Core.Tests
                 Tool: new ToolSnapshot(OperationState.Aborted, null, null, false, false, false, ""),
                 Lot: Lot(LotState.None),
                 LoadLock: new LoadLockSnapshot(
-                    Module("LL", 760, null, Valve("LL.AtmGate"), Valve("LL.VacGate", openInterlock: "TM 진공 아님")),
+                    Module("LL", 760, null, Valve("LL.AtmGate"), Valve("LL.VacGate", openInterlock: "TM 진공 아님"),
+                           new DeviceSnapshot("LL.Elevator", DeviceKind.Axis, "Ready 40.0 mm (슬롯 3)", null,
+                                              new[] { Act("LL.Elevator", DeviceAction.Home), Act("LL.Elevator", DeviceAction.MoveToSlot) })),
                     new GateSnapshot("LL.AtmGate", ValveState.Closed, false),
-                    new GateSnapshot("LL.VacGate", ValveState.Closed, false)),
+                    new GateSnapshot("LL.VacGate", ValveState.Closed, false),
+                    new ElevatorSnapshot(AxisState.Ready, 40, Slot: 3, AtLoadPosition: false, Faulted: false)),
                 Transfer: new TransferSnapshot(
                     Module("TM", 0.05, null, new DeviceSnapshot("TM.Robot", DeviceKind.Robot, "Ready", null, Array.Empty<DeviceActionSnapshot>())),
                     RobotState.Ready, RobotHasWafer: false, RobotFaulted: false, RobotTarget: null),

@@ -14,9 +14,9 @@ namespace FabStack.Cluster.Infrastructure
     // 장치 하나의 상태. 장치 종류마다 쓰는 항목만 채운다
     public sealed record DeviceStatus
     {
-        public string? State { get; init; }         // 밸브·펌프·히터·로봇의 상태 enum 이름
-        public double? Value { get; init; }         // 센서 값, 히터 현재 온도
-        public double? Setpoint { get; init; }      // 히터 목표 온도
+        public string? State { get; init; }         // 밸브·펌프·히터·로봇·축의 상태 enum 이름
+        public double? Value { get; init; }         // 센서 값, 히터 현재 온도, 축 현재 위치
+        public double? Setpoint { get; init; }      // 히터 목표 온도, 축 목표 위치
         public bool? HasWafer { get; init; }        // 로봇 암 웨이퍼 유무
         public string? Target { get; init; }        // 로봇이 진입 중인 스테이션 이름
         public string? Fault { get; init; }         // 장치 Fault 내용. 없으면 null
@@ -29,7 +29,7 @@ namespace FabStack.Cluster.Infrastructure
         public int Id { get; init; }                                        // Command와 CommandAck를 잇는 상관관계 ID
         public string? Device { get; init; }                                // 장치 이름 (예: "LL.Vent")
         public string? Command { get; init; }                               // 명령 이름 (예: "Open")
-        public string? Argument { get; init; }                              // 명령 인자 (목표 온도, 스테이션 이름)
+        public string? Argument { get; init; }                              // 명령 인자 (목표 온도, 목표 위치, 스테이션 이름)
         public bool? Accepted { get; init; }                                // CommandAck: 수용 여부
         public string? Text { get; init; }                                  // Event: 내용
         public Dictionary<string, DeviceStatus>? Devices { get; init; }     // StatusReport: 전체, CommandAck: 명령 받은 장치의 명령 직후 상태

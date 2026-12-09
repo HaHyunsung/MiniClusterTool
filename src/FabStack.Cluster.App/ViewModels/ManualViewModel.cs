@@ -126,6 +126,7 @@ namespace FabStack.Cluster.App.ViewModels
         private ManualModuleViewModel? selectedModule;
         private bool isManual;
         private double heaterTarget = 200;
+        private int elevatorSlot = 1;
         #endregion
 
         #region Properties
@@ -135,6 +136,7 @@ namespace FabStack.Cluster.App.ViewModels
         public bool IsManual { get => isManual; private set => SetProperty(ref isManual, value); }     // 모드 전환은 메인 창 상단바에 있다
 
         public double HeaterTarget { get => heaterTarget; set => SetProperty(ref heaterTarget, value); }   // 히터 On에 쓸 목표 온도
+        public int ElevatorSlot { get => elevatorSlot; set => SetProperty(ref elevatorSlot, value); }      // Z축 "슬롯으로"에 쓸 슬롯 번호
         #endregion
 
         #region Constructor
@@ -177,6 +179,8 @@ namespace FabStack.Cluster.App.ViewModels
         {
             if (command.Action == DeviceAction.On)
                 command = command with { Target = HeaterTarget };
+            else if (command.Action == DeviceAction.MoveToSlot)
+                command = command with { Target = ElevatorSlot };
             report(session.Execute(command));
         }
         #endregion
