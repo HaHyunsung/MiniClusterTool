@@ -114,7 +114,7 @@ namespace FabStack.Cluster.Infrastructure
         public async ValueTask DisposeAsync() => await StopAsync();
 
         // 처음 실행한 DB에는 레시피가 없다. 바로 돌려 볼 수 있게 기본 Process 레시피와,
-        // 모든 슬롯을 그 레시피로 자동 챔버에서 처리하는 기본 Lot 레시피를 넣어 둔다
+        // 모든 슬롯을 그 레시피로 자동 챔버에서 처리하는 기본 Lot 레시피, 그리고 시연용 레시피(DemoRecipes)를 넣어 둔다
         private void SeedRecipes(RuntimeOptions options)
         {
             if (Recipes.GetLatest(options.RecipeName) is null)
@@ -123,6 +123,11 @@ namespace FabStack.Cluster.Infrastructure
             if (LotRecipes.GetNames().Count == 0)
                 LotRecipes.SaveNewVersion(new LotRecipe(options.LotRecipeName,
                     Enumerable.Range(1, options.SlotCount).Select(slot => new LotSlot(slot, options.RecipeName)).ToList()));
+
+            // 시연용 레시피(ALD 사이클 공정 + 4매 랏). 이미 쓰던 DB에도 이 이름이 없으면 넣는다
+            if (options.SlotCount < DemoRecipes.WaferCount) return;
+            if (Recipes.GetLatest(DemoRecipes.ProcessName) is null) Recipes.SaveNewVersion(DemoRecipes.Process());
+            if (LotRecipes.GetLatest(DemoRecipes.LotName) is null) LotRecipes.SaveNewVersion(DemoRecipes.Lot());
         }
 
         // 켠 직후(None)에는 장비가 어떤 상태로 있는지 모른다. 장비와 통신이 되면 Abort를 한 번 실행해
