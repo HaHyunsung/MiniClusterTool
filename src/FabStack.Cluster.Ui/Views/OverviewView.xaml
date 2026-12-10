@@ -1,0 +1,219 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Views.OverviewView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d" d:DesignWidth="1400" d:DesignHeight="700">
+    <!-- DataContext: OverviewViewModel.
+         왼쪽: 위에서 내려다본 장비 모식도 (좌표 고정 Canvas를 Viewbox로 창 크기에 맞춘다) + 아래에 범례 한 줄
+         오른쪽: 모듈 상태 목록 (운전 상태, 스텝, Fault)
+
+         모식도의 요소는 전부 Controls 폴더의 UserControl이다. 모양을 고치려면 그 XAML을 열면 된다:
+           ChamberUnit(챔버 한 기), TransferUnit(TM), RobotArm(로봇), WaferDisc(웨이퍼), GateValve(게이트),
+           ValveSymbol(밸브), PumpSymbol(펌프), ExhaustLine·VentLine(배기·벤트 배관), ModuleTag(표시창),
+           CassetteMark(LL 안의 카세트), CassettePanel(카세트 슬롯 목록)
+         이 화면은 그것들을 놓을 자리와 바인딩만 정한다.
+
+         좌표: TM 중심이 (610, 262). LL은 아래(90도), PM1은 왼쪽 위(210도), PM2는 오른쪽 위(330도).
+         ChamberUnit은 "TM 아래에 붙은 모양"이라 LL 자리에 그대로 놓이고, PM은 같은 자리에서 TM 중심을 축으로 돌려 놓는다.
+         글자(표시창)와 웨이퍼는 돌리지 않으므로 화면 좌표에 따로 놓는다 -->
+    <UserControl.Resources>
+        <Style x:Key="LegendText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource DimInkBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="4,0,10,0" />
+        </Style>
+        <Style x:Key="LegendTitle" TargetType="TextBlock" BasedOn="{StaticResource LegendText}">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+        </Style>
+        <Style x:Key="LegendBox" TargetType="Rectangle">
+            <Setter Property="Width" Value="14" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="LegendDot" TargetType="Ellipse">
+            <Setter Property="Width" Value="10" />
+            <Setter Property="Height" Value="10" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="6">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="270" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ===== 모식도 + 범례 ===== -->
+        <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                CornerRadius="5" Margin="0,0,8,0">
+            <DockPanel>
+
+                <!-- 범례: 한 줄로 모아 모식도 아래에 둔다 -->
+                <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="12,7">
+                    <WrapPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,1,18,1">
+                            <TextBlock Style="{StaticResource LegendTitle}" Text="챔버 테두리(진공도)" />
+                            <Rectangle Style="{StaticResource LegendBox}" Fill="#868E96" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="대기" />
+                            <Rectangle Style="{StaticResource LegendBox}" Fill="#F08C00" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="저진공" />
+                            <Rectangle Style="{StaticResource LegendBox}" Fill="#1098AD" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="고진공" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,1,18,1">
+                            <TextBlock Style="{StaticResource LegendTitle}" Text="밸브 · 게이트 · 펌프 · 히터" />
+                            <Rectangle Style="{StaticResource LegendBox}" Fill="#3EBD93" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="열림/운전" />
+                            <Rectangle Style="{StaticResource LegendBox}" Fill="#7B8794" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="닫힘/정지" />
+                            <Rectangle Style="{StaticResource LegendBox}" Fill="#F0B429" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="동작 중" />
+                            <Rectangle Style="{StaticResource LegendBox}" Fill="#D64545" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="고장" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,1,0,1">
+                            <TextBlock Style="{StaticResource LegendTitle}" Text="웨이퍼" />
+                            <Ellipse Style="{StaticResource LegendDot}" Fill="#829AB1" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="공정 전" />
+                            <Ellipse Style="{StaticResource LegendDot}" Fill="#4098D7" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="공정 중" />
+                            <Ellipse Style="{StaticResource LegendDot}" Fill="#3EBD93" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="완료" />
+                            <Ellipse Style="{StaticResource LegendDot}" Fill="#D64545" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="중단" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="8,1,0,1">
+                            <TextBlock Style="{StaticResource LegendTitle}" Text="카세트" />
+                            <Polygon Points="0,1 6,5 0,9" Fill="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource LegendText}" Text="Lift가 로봇 높이에 맞춘 슬롯" />
+                        </StackPanel>
+                    </WrapPanel>
+                </Border>
+
+                <Viewbox Stretch="Uniform" Margin="8">
+                    <Canvas Width="1076" Height="668">
+
+                        <!-- ===== 챔버: 셋 다 같은 자리(510, 387)에 놓고, PM은 TM 중심(ChamberUnit 좌표로 100, -125)을 축으로 돌린다 ===== -->
+
+                        <!-- LL: 아래. 대기측 문이 더 붙는다. 카세트를 이 문으로 넣고 뺀다 -->
+                        <controls:ChamberUnit Canvas.Left="510" Canvas.Top="387" DataContext="{Binding LoadLock}" />
+                        <controls:GateValve Canvas.Left="550" Canvas.Top="583" ToolTip="{Binding LoadLock.AtmGate.Name}"
+                                            State="{Binding LoadLock.AtmGate.State}" IsFaulted="{Binding LoadLock.AtmGate.IsFaulted}" />
+                        <TextBlock Canvas.Left="510" Canvas.Top="612" Width="200" TextAlignment="Center" Style="{StaticResource SmallLabel}" Text="대기측 문 (카세트 투입·배출)" />
+
+                        <!-- LL 안의 카세트 (스테이지 중심 610,499). 로봇 핸드가 이 위로 들어오므로 로봇보다 먼저 그린다 -->
+                        <controls:CassetteMark Canvas.Left="554" Canvas.Top="443" Text="{Binding CassetteCountText}"
+                                               Visibility="{Binding HasCassette, Converter={StaticResource BoolToVisibility}}" />
+
+                        <!-- PM1: 왼쪽 위 (120도 돌림) -->
+                        <controls:ChamberUnit Canvas.Left="510" Canvas.Top="387" DataContext="{Binding Chambers[0]}" HasGasLines="True">
+                            <controls:ChamberUnit.RenderTransform>
+                                <RotateTransform Angle="120" CenterX="100" CenterY="-125" />
+                            </controls:ChamberUnit.RenderTransform>
+                        </controls:ChamberUnit>
+
+                        <!-- PM2: 오른쪽 위 (PM1을 좌우로 뒤집은 모양: 좌우 반전 후 -120도) -->
+                        <controls:ChamberUnit Canvas.Left="510" Canvas.Top="387" DataContext="{Binding Chambers[1]}" HasGasLines="True">
+                            <controls:ChamberUnit.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform ScaleX="-1" CenterX="100" />
+                                    <RotateTransform Angle="-120" CenterX="100" CenterY="-125" />
+                                </TransformGroup>
+                            </controls:ChamberUnit.RenderTransform>
+                        </controls:ChamberUnit>
+
+                        <!-- TM: 육각형 중심(TransferUnit 좌표로 155, 232)이 (610, 262)에 오도록 -->
+                        <controls:TransferUnit Canvas.Left="455" Canvas.Top="30" DataContext="{Binding Transfer}" />
+
+                        <!-- ===== 로봇과 웨이퍼 (돌리지 않는다). 챔버에 놓인 웨이퍼는 핸드 위에 얹히므로 로봇보다 나중에 그린다 ===== -->
+                        <!-- 로봇: 컨트롤 한가운데(300, 300)가 로봇 중심 -->
+                        <controls:RobotArm Canvas.Left="310" Canvas.Top="-38"
+                                           TargetAngle="{Binding Robot.Facing, Converter={StaticResource StationAngle}}"
+                                           IsExtended="{Binding Robot.IsExtended}"
+                                           HasWafer="{Binding Robot.HasWafer}"
+                                           WaferText="{Binding Robot.WaferText}"
+                                           WaferState="{Binding Robot.WaferState}"
+                                           IsFaulted="{Binding Robot.IsFaulted}" />
+
+                        <!-- PM 스테이지 위의 웨이퍼 (스테이지 중심: PM1 404.8,143.5 / PM2 815.2,143.5) -->
+                        <controls:WaferDisc Canvas.Left="356.8" Canvas.Top="95.5" Text="{Binding Chambers[0].WaferText}" State="{Binding Chambers[0].WaferState}"
+                                            Visibility="{Binding Chambers[0].HasWafer, Converter={StaticResource BoolToVisibility}}" />
+                        <controls:WaferDisc Canvas.Left="767.2" Canvas.Top="95.5" Text="{Binding Chambers[1].WaferText}" State="{Binding Chambers[1].WaferState}"
+                                            Visibility="{Binding Chambers[1].HasWafer, Converter={StaticResource BoolToVisibility}}" />
+
+                        <!-- ===== 글자: 돌리지 않으므로 화면 좌표에 놓는다 ===== -->
+                        <!-- 펌프 이름표 (펌프 중심: LL 783,558 / PM1 267,264 / PM2 953,264 / TM 575,56) -->
+                        <TextBlock Canvas.Left="753" Canvas.Top="578" Width="60" TextAlignment="Center" Style="{StaticResource SmallLabel}" Text="Pump" />
+                        <TextBlock Canvas.Left="237" Canvas.Top="284" Width="60" TextAlignment="Center" Style="{StaticResource SmallLabel}" Text="Pump" />
+                        <TextBlock Canvas.Left="923" Canvas.Top="284" Width="60" TextAlignment="Center" Style="{StaticResource SmallLabel}" Text="Pump" />
+                        <TextBlock Canvas.Left="491" Canvas.Top="49" Width="60" TextAlignment="Right" Style="{StaticResource SmallLabel}" Text="Pump" />
+
+                        <!-- 모듈 표시창: 챔버 바로 옆, 그림을 가리지 않는 자리 -->
+                        <controls:ModuleTag Canvas.Left="158" Canvas.Top="12" DataContext="{Binding Chambers[0]}" ShowHeater="True" />
+                        <controls:ModuleTag Canvas.Left="928" Canvas.Top="12" DataContext="{Binding Chambers[1]}" ShowHeater="True" />
+                        <controls:ModuleTag Canvas.Left="336" Canvas.Top="326" DataContext="{Binding Transfer}" />
+                        <controls:ModuleTag Canvas.Left="366" Canvas.Top="474" DataContext="{Binding LoadLock}" ShowLift="True" />
+
+                        <!-- LL 카세트의 슬롯별 내용: LL 표시창 왼쪽 -->
+                        <controls:CassettePanel Canvas.Left="216" Canvas.Top="420" />
+                    </Canvas>
+                </Viewbox>
+            </DockPanel>
+        </Border>
+
+        <!-- ===== 모듈 상태 목록: 운전 상태, 진행 중인 스텝, Fault. 압력·온도는 모식도의 표시창에 있다 ===== -->
+        <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                CornerRadius="5" Padding="12,10,12,4" VerticalAlignment="Top">
+            <StackPanel>
+                <TextBlock Style="{StaticResource SectionTitle}" Text="모듈 상태" />
+                <ItemsControl ItemsSource="{Binding Modules}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,7">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" MinWidth="68"
+                                                Background="{Binding State, Converter={StaticResource StatusBrush}}">
+                                            <TextBlock Style="{StaticResource BadgeText}" Text="{Binding State}" FontSize="11" HorizontalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Step}" FontSize="12" Height="16" Margin="0,3,0,0" Foreground="{StaticResource SubtleBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding FaultText}" FontSize="12" Foreground="{StaticResource FaultBrush}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                               Visibility="{Binding FaultText, Converter={StaticResource EmptyToCollapsed}}" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- 로봇: 같은 모양의 한 칸 -->
+                <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,7" DataContext="{Binding Robot}">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding WaferText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock Text="Robot" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding StatusText}" FontSize="12" Height="16" Margin="0,3,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{StaticResource SubtleBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsFaulted}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource FaultBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

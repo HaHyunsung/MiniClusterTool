@@ -4,21 +4,21 @@ using System.Text;
 
 namespace FabStack.Core.Tests
 {
-    public class FakeValveTest
+    public class SimValveTest
     {
         #region Fields
-        private readonly FakeValve valve;
+        private readonly SimValve valve;
         private readonly FakeClock clock;
         private readonly FakeScanCycle scanCycle;
 
         #endregion
 
         #region Constructor
-        public FakeValveTest()
+        public SimValveTest()
         {
             clock = new FakeClock();
             scanCycle = new FakeScanCycle(clock, TimeSpan.FromMilliseconds(10));
-            valve = new FakeValve("Test Valve", ValveState.Closed, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(1000), clock, scanCycle);
+            valve = new SimValve("Test Valve", ValveState.Closed, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(1000), clock, scanCycle);
         }
         #endregion
 

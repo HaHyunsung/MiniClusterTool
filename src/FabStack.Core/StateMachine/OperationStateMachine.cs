@@ -38,6 +38,16 @@ namespace FabStack.Core
         public Fault? Fault { get; private set; }
 
         public Step? CurrentStep => abortingRunner.Current ?? homingRunner.Current ?? runningRunner.Current;
+
+        // 지금 그 명령을 받는가. 명령 메서드가 보는 조건과 같다(화면이 버튼을 켜고 끌 때 쓴다)
+        public bool CanHome => State == OperationState.Aborted
+                               && mode.Mode is OperationMode.Maint or OperationMode.Auto
+                               && Fault is null && HomePermissive.IsAllowed;
+        public bool CanRun => State is OperationState.Homed or OperationState.Stopped or OperationState.Paused
+                              && mode.Mode is OperationMode.Auto
+                              && Fault is null && RunPermissive.IsAllowed;
+        public bool CanStop => State is OperationState.Running or OperationState.Idle
+                               && mode.Mode is OperationMode.Auto;
         #endregion
 
         #region Constructor
@@ -92,9 +102,7 @@ namespace FabStack.Core
 
         public bool Home()
         {
-            if (State != OperationState.Aborted) return false;
-            if (mode.Mode is not (OperationMode.Maint or OperationMode.Auto)) return false;
-            if (Fault is not null || !HomePermissive.IsAllowed) return false;
+            if (!CanHome) return false;
 
             StartSequence(homingRunner, sequences.Homing());
             ChangeState(OperationState.Homing, TransitionTrigger.Home);
@@ -103,10 +111,8 @@ namespace FabStack.Core
 
         public bool Run()
         {
-            if (State is not (OperationState.Homed or OperationState.Stopped or OperationState.Paused)) return false;
-            if (mode.Mode is not (OperationMode.Auto)) return false;
-            if (Fault is not null || !RunPermissive.IsAllowed) return false;
-        
+            if (!CanRun) return false;
+
             Resumed = State == OperationState.Paused;
             if (!Resumed || !runningRunner.IsActive)       // 재개라도 Pausing 중 시퀀스가 끝났으면 새로 시작
                 StartSequence(runningRunner, sequences.Running());
@@ -126,8 +132,7 @@ namespace FabStack.Core
 
         public bool Stop()
         {
-            if (State is not (OperationState.Running or OperationState.Idle)) return false;
-            if (mode.Mode is not (OperationMode.Auto)) return false;
+            if (!CanStop) return false;
 
             ChangeState(OperationState.Stopping, TransitionTrigger.Stop);
             return true;

@@ -1,0 +1,17 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Controls.ExhaustLine"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d"
+             Width="96" Height="36">
+    <!-- 배기 계통: 챔버 벽 → 펌핑 밸브 → 펌프. DataContext: ChamberViewModel.
+         왼쪽 가운데 (0, 18)이 챔버 벽에 붙는 점이고 오른쪽으로 뻗는다 -->
+    <Canvas>
+        <Line Style="{StaticResource Pipe}" X1="0" Y1="18" X2="62" Y2="18" />
+        <controls:ValveSymbol Canvas.Left="22" Canvas.Top="9" ToolTip="{Binding PumpValve.Name}"
+                              State="{Binding PumpValve.State}" IsFaulted="{Binding PumpValve.IsFaulted}" />
+        <controls:PumpSymbol Canvas.Left="60" Canvas.Top="0" ToolTip="펌프" State="{Binding Pump}" />
+    </Canvas>
+</UserControl>

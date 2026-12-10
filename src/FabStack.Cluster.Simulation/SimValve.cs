@@ -3,9 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace FabStack.Core.Tests
+namespace FabStack.Cluster.Simulation
 {
-    public class FakeValve : IValve
+    public class SimValve : IValve
     {
         #region Fields
         private readonly TimeSpan workingTime;
@@ -14,7 +14,7 @@ namespace FabStack.Core.Tests
         #endregion
 
         #region Constructor
-        public FakeValve(string name, ValveState initState, TimeSpan workingTime, TimeSpan timeoutTime, IClock clock, IScanCycle scanCycle)
+        public SimValve(string name, ValveState initState, TimeSpan workingTime, TimeSpan timeoutTime, IClock clock, IScanCycle scanCycle)
         {
             OpenPermissive = new Permissive();
             ClosePermissive = new Permissive();
@@ -32,7 +32,7 @@ namespace FabStack.Core.Tests
         #region Properties
         public string Name { get; }
 
-        public bool RespondsToCommand { get; set; } = true;   // 테스트 중간에 끌 수 있음
+        public bool RespondsToCommand { get; set; } = true;   // false면 명령을 받고도 응답하지 않는다 (이상 상황 주입)
 
         public Permissive OpenPermissive { get; }
 

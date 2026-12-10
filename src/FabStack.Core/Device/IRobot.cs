@@ -11,7 +11,9 @@
         Ready = 3       // 암을 접고 대기 중
     }
 
-    // 싱글 암 반송 로봇. 명령은 즉시 bool(수용 여부), 완료는 State로 확인
+    // 싱글 암 반송 로봇(회전 + 신축). 상하 축이 없어 스테이션마다 드나드는 높이가 하나다.
+    // 카세트처럼 여러 장이 놓이는 스테이션은 그쪽에서 원하는 슬롯을 로봇 높이에 맞춰 준다(LL의 Z축).
+    // 명령은 즉시 bool(수용 여부), 완료는 State로 확인
     public interface IRobot : IFaultSource, IStandStill
     {
         string Name { get; }                // 명칭

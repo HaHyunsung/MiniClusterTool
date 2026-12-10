@@ -1,15 +1,18 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+﻿using FabStack.Cluster.App.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FabStack.Cluster.App
 {
     public static class AppServices
     {
-        public static IServiceCollection ConfigureServices(this IServiceCollection services)
+        // 화면 계층 등록. IClusterSession(장비 창구)과 저장소·조회(DB)는 실행 파일 쪽이 등록한다
+        public static IServiceCollection AddClusterViewModels(this IServiceCollection services)
         {
-            // 향후 도메인 서비스, 상태 관리자, 뷰모델 등을 여기에 등록함
+            services.AddSingleton(provider => new MainViewModel(provider.GetRequiredService<IClusterSession>(),
+                                                                provider.GetRequiredService<IRecipeRepository>(),
+                                                                provider.GetRequiredService<ILotRecipeRepository>(),
+                                                                provider.GetRequiredService<IHistoryQueries>(),
+                                                                prompt: provider.GetService<IUserPrompt>()));
             return services;
         }
     }

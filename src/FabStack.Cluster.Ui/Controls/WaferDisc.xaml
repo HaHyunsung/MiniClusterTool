@@ -1,0 +1,16 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Controls.WaferDisc"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d"
+             x:Name="Root" Width="96" Height="96">
+    <!-- 웨이퍼: 번호가 적힌 원. 색 = 공정 상태(공정 전 회청색, 공정 중 파랑, 완료 초록) -->
+    <Grid>
+        <Ellipse Stroke="{StaticResource OutlineBrush}" StrokeThickness="1.5"
+                 Fill="{Binding State, ElementName=Root, Converter={StaticResource StatusBrush}}" />
+        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" FontWeight="Bold" Foreground="White"
+                   Text="{Binding Text, ElementName=Root}" />
+    </Grid>
+</UserControl>

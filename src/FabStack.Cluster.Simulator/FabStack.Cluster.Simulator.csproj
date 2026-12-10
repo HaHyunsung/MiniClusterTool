@@ -8,6 +8,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\FabStack.Core\FabStack.Core.csproj" />
+    <ProjectReference Include="..\FabStack.Cluster.Domain\FabStack.Cluster.Domain.csproj" />
+    <ProjectReference Include="..\FabStack.Cluster.Infrastructure\FabStack.Cluster.Infrastructure.csproj" />
+    <ProjectReference Include="..\FabStack.Cluster.Simulation\FabStack.Cluster.Simulation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.11" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.11" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />

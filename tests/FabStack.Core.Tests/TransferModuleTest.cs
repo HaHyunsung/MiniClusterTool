@@ -14,14 +14,14 @@ namespace FabStack.Core.Tests
 
         private readonly FakeClock clock;
         private readonly FakeScanCycle scanCycle;
-        private readonly FakeValve llGate;
-        private readonly FakeValve pmGate;
-        private readonly FakeRobot robot;
-        private readonly FakePump pump;
-        private readonly FakeValve pumpValve;
-        private readonly FakeValve ventValve;
-        private readonly FakeAnalogSensor pressure;
-        private readonly FakeVacuumModel physics;
+        private readonly SimValve llGate;
+        private readonly SimValve pmGate;
+        private readonly SimRobot robot;
+        private readonly SimPump pump;
+        private readonly SimValve pumpValve;
+        private readonly SimValve ventValve;
+        private readonly SimAnalogSensor pressure;
+        private readonly SimVacuumModel physics;
         private readonly VacuumChamber chamber;
         private readonly ModeSelector mode;
         private readonly TransferModule tm;
@@ -37,14 +37,14 @@ namespace FabStack.Core.Tests
             clock = new FakeClock();
             scanCycle = new FakeScanCycle(clock, scan);
 
-            llGate = new FakeValve("LL.VacGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pmGate = new FakeValve("PM1.Gate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            robot = new FakeRobot("TM.Robot", RobotState.Unknown, hasWafer: false, working, deviceTimeout, clock, scanCycle);
-            pump = new FakePump("TM.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
-            pumpValve = new FakeValve("TM.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            ventValve = new FakeValve("TM.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
-            pressure = new FakeAnalogSensor("TM.Pressure", 760, -1, 1000, scanCycle);
-            physics = new FakeVacuumModel(pressure, pump, pumpValve, ventValve,
+            llGate = new SimValve("LL.VacGate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pmGate = new SimValve("PM1.Gate", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            robot = new SimRobot("TM.Robot", RobotState.Unknown, hasWafer: false, working, deviceTimeout, clock, scanCycle);
+            pump = new SimPump("TM.Pump", PumpState.Stopped, working, deviceTimeout, clock, scanCycle);
+            pumpValve = new SimValve("TM.PumpValve", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            ventValve = new SimValve("TM.Vent", ValveState.Closed, working, deviceTimeout, clock, scanCycle);
+            pressure = new SimAnalogSensor("TM.Pressure", 760, -1, 1000, scanCycle);
+            physics = new SimVacuumModel(pressure, pump, pumpValve, ventValve,
                                           pumpRate: 400, ventRate: 400, basePressure: 0.01, atmPressure: 760,
                                           scan, scanCycle);
 
@@ -157,6 +157,40 @@ namespace FabStack.Core.Tests
             Assert.False(tm.TransferRequested);
             Assert.Equal(RobotState.Ready, robot.State);
             Assert.Null(robot.Target);
+            Assert.Null(tm.Fault);
+        }
+
+        // 내려놓기만 하는 요청: 로봇이 이미 웨이퍼를 들고 있을 때만 받는다 (중단된 이송의 회수용)
+        [Fact]
+        public void RequestPlace_OnlyWithWaferOnArm_PlacesWithoutPick()
+        {
+            ToIdleAtVacuum();
+            Assert.True(llGate.Open());
+            Assert.True(pmGate.Open());
+            RunUntil(() => llGate.State == ValveState.Opened && pmGate.State == ValveState.Opened, TimeSpan.FromSeconds(1));
+
+            Assert.False(tm.RequestPlace(LL));                          // 암이 비어 있다
+
+            // 집은 직후에 Abort해서 웨이퍼를 든 채 멈춘 상황을 만든다
+            Assert.True(tm.RequestTransfer(LL, PM1));
+            RunUntil(() => robot.HasWafer, TimeSpan.FromSeconds(1));
+            Assert.True(tm.Abort());
+            RunUntil(() => tm.State == OperationState.Aborted && robot.State != RobotState.Moving, TimeSpan.FromSeconds(2));
+            Assert.True(robot.HasWafer);                                // 내려놓기 전에 멈췄다
+
+            int before = tm.TransferCount;
+            Assert.True(tm.Home());
+            RunUntil(() => tm.State == OperationState.Homed, TimeSpan.FromSeconds(2));
+            Assert.True(tm.Run());
+            RunUntil(() => tm.State == OperationState.Idle && !tm.Busy, TimeSpan.FromSeconds(6));
+
+            Assert.True(tm.RequestPlace(LL));
+            Assert.Null(tm.Source);
+            Assert.True(tm.TransferRequested);
+            RunUntil(() => !tm.TransferRequested, TimeSpan.FromSeconds(2));
+
+            Assert.False(robot.HasWafer);
+            Assert.Equal(before + 1, tm.TransferCount);
             Assert.Null(tm.Fault);
         }
 

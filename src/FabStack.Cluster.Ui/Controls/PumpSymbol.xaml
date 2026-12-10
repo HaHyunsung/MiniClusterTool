@@ -1,0 +1,27 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Controls.PumpSymbol"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d"
+             x:Name="Root" Width="36" Height="36">
+    <!-- 펌프 기호: 둥근 몸통 안에 날개 세 개. 몸통 색 = 상태(운전 초록, 정지 회색, 기동·정지 중 노랑).
+         운전 중이면 날개가 돈다(코드비하인드가 Rotor의 각도를 움직인다) -->
+    <Grid>
+        <Ellipse Stroke="{StaticResource RobotJointBrush}" StrokeThickness="1.5"
+                 Fill="{Binding State, ElementName=Root, Converter={StaticResource StatusBrush}}" />
+        <Ellipse Margin="5.8" Fill="#F8FAFC" Stroke="{StaticResource RobotJointBrush}" StrokeThickness="1.5" />
+
+        <!-- 날개: 원점이 펌프 중심 -->
+        <Canvas Width="0" Height="0" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Canvas.RenderTransform>
+                <RotateTransform x:Name="Rotor" Angle="25" />
+            </Canvas.RenderTransform>
+            <Line X2="9.7" Y2="0" Stroke="{StaticResource RobotJointBrush}" StrokeThickness="4.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+            <Line X2="-4.85" Y2="8.4" Stroke="{StaticResource RobotJointBrush}" StrokeThickness="4.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+            <Line X2="-4.85" Y2="-8.4" Stroke="{StaticResource RobotJointBrush}" StrokeThickness="4.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+            <Ellipse Canvas.Left="-3.5" Canvas.Top="-3.5" Width="7" Height="7" Fill="{StaticResource RobotJointBrush}" />
+        </Canvas>
+    </Grid>
+</UserControl>

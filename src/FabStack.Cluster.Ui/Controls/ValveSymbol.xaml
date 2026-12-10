@@ -1,0 +1,32 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Controls.ValveSymbol"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d"
+             x:Name="Root" Width="24" Height="18">
+    <!-- 밸브 기호. 색 = 상태(열림 초록, 닫힘 회색, 동작 중 노랑), 고장이면 빨강.
+         기본은 나비 모양(배관 중간의 밸브), IsRound="True"면 둥근 모양(챔버 벽에 붙은 가스 밸브).
+         모양은 Width, Height에 맞춰 늘어난다 -->
+    <Path Stretch="Fill" Stroke="{StaticResource OutlineBrush}" StrokeThickness="1.5">
+        <Path.Style>
+            <Style TargetType="Path">
+                <Setter Property="Data" Value="M0,0 L24,18 L24,0 L0,18 Z" />
+                <Setter Property="Fill" Value="{Binding State, ElementName=Root, Converter={StaticResource StatusBrush}}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsRound, ElementName=Root}" Value="True">
+                        <Setter Property="Data">
+                            <Setter.Value>
+                                <EllipseGeometry Center="9,9" RadiusX="9" RadiusY="9" />
+                            </Setter.Value>
+                        </Setter>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding IsFaulted, ElementName=Root}" Value="True">
+                        <Setter Property="Fill" Value="{StaticResource FaultBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Path.Style>
+    </Path>
+</UserControl>

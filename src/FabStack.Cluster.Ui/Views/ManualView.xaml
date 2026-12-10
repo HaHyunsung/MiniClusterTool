@@ -1,0 +1,122 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Views.ManualView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- DataContext: ManualViewModel. 버튼이 켜지는지, 왜 꺼졌는지는 전부 ViewModel 값이다 -->
+    <Grid Margin="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="150" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- 히터 목표 온도, Lift 슬롯 번호 + 안내 (모드 전환은 메인 창 상단바) -->
+        <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="1" Padding="12,8" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="히터 목표 온도" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Text="{Binding HeaterTarget}" Width="70" Height="26"
+                         VerticalContentAlignment="Center" TextAlignment="Right" />
+                <TextBlock Text="℃" VerticalAlignment="Center" Margin="4,0,0,0" />
+
+                <TextBlock Text="LL Lift 슬롯" VerticalAlignment="Center" Margin="24,0,8,0" />
+                <TextBox Text="{Binding LiftSlot}" Width="44" Height="26"
+                         VerticalContentAlignment="Center" TextAlignment="Right" ToolTip="LL.Lift의 [슬롯으로] 버튼이 이 번호의 슬롯으로 보냅니다" />
+                <TextBlock Text="번" VerticalAlignment="Center" Margin="4,0,0,0" />
+
+                <TextBlock VerticalAlignment="Center" Margin="28,0,0,0" Foreground="{StaticResource SubtleBrush}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="Manual 모드에서만 조작할 수 있습니다. 상단바의 전환 버튼은 장비가 Aborted 상태일 때 받아들여집니다." />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsManual}" Value="True">
+                                    <Setter Property="Text" Value="Manual 모드입니다. 인터락에 걸린 조작은 버튼이 꺼지고 오른쪽에 이유가 나옵니다." />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+        </Border>
+
+        <!-- 모듈 선택 -->
+        <ListBox Grid.Row="1" Grid.Column="0" ItemsSource="{Binding Modules}" SelectedItem="{Binding SelectedModule}"
+                 DisplayMemberPath="Name" FontSize="16" BorderBrush="{StaticResource LineBrush}" Margin="0,0,8,0">
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Padding" Value="14,10" />
+                </Style>
+            </ListBox.ItemContainerStyle>
+        </ListBox>
+
+        <!-- 고른 모듈의 장치 목록 -->
+        <Border Grid.Row="1" Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="1" Padding="12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding SelectedModule.Devices}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="#E4E7EB" BorderThickness="0,0,0,1" Padding="0,7">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="230" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+
+                                    <TextBlock Grid.Column="1" Text="{Binding State}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasFault}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource FaultBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+
+                                    <ItemsControl Grid.Column="2" ItemsSource="{Binding Actions}" VerticalAlignment="Center">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel MaxWidth="420" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Content="{Binding Label}" Command="{Binding Command}" MinWidth="76" Height="28"
+                                                        Margin="0,2,6,2" Padding="8,0" ToolTipService.ShowOnDisabled="True">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsAllowed}" Value="False">
+                                                                    <Setter Property="ToolTip" Value="{Binding BlockedReason}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="12,0,0,0">
+                                        <TextBlock Text="{Binding FaultText}" Foreground="{StaticResource FaultBrush}" TextWrapping="Wrap"
+                                                   Visibility="{Binding FaultText, Converter={StaticResource EmptyToCollapsed}}" />
+                                        <TextBlock Text="{Binding BlockedSummary}" Foreground="{StaticResource SubtleBrush}" TextWrapping="Wrap"
+                                                   Visibility="{Binding BlockedSummary, Converter={StaticResource EmptyToCollapsed}}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+    </Grid>
+</UserControl>
