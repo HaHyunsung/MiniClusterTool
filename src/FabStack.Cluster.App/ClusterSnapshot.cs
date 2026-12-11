@@ -104,8 +104,7 @@ namespace FabStack.Cluster.App
         bool Present,
         WaferState State,
         string Recipe,                  // 이 웨이퍼의 Process 레시피 "이름 v버전". 빈 슬롯이면 ""
-        string Chamber,                 // 지정 챔버 이름, 자동이면 "자동". 빈 슬롯이면 ""
-        string ProcessedBy = "");       // 공정을 마친 챔버 이름. 아직이면 ""
+        string Chamber);                // 지정 챔버 이름, 자동이면 "자동". 빈 슬롯이면 ""
 
     // 랏(LL 안의 카세트) 상태와 랏 조작 가능 여부. 막혀 있으면 Blocked에 이유
     public sealed record LotSnapshot(
@@ -123,8 +122,7 @@ namespace FabStack.Cluster.App
         bool Recovering = false,        // Abort로 멈춘 랏. 다시 Run하면 웨이퍼를 회수하고 랏을 끝낸다
         bool CanReset = false,          // 데이터 리셋 가능 여부와 막힌 이유
         string ResetBlocked = "",
-        DateTimeOffset? StartedAt = null,       // 랏을 시작한 시각. 시작 전이면 null
-        TimeSpan? Elapsed = null);              // 시작부터 흐른 시간. 끝난 랏은 걸린 시간
+        TimeSpan? Elapsed = null);              // 랏을 시작하고 흐른 시간. 끝난 랏은 걸린 시간, 시작 전이면 null
 
     public sealed record ToolSnapshot(OperationState State, string? Step, string? Fault, bool CanHome, bool CanRun, bool CanStop,
                                       string RunBlocked);      // Run이 장비 조건으로 막혀 있으면 그 이유

@@ -7,12 +7,12 @@
              mc:Ignorable="d" d:DesignWidth="1400" d:DesignHeight="700">
     <!-- DataContext: OverviewViewModel.
          왼쪽: 위에서 내려다본 장비 모식도 (좌표 고정 Canvas를 Viewbox로 창 크기에 맞춘다) + 아래에 범례 한 줄
-         오른쪽: 모듈 상태 목록 (운전 상태, 스텝, Fault)
+         오른쪽: 모듈 상태 목록 (운전 상태, 스텝, Fault) + 진행 현황 (Lot 한 줄, PM마다 한 줄: 레시피, 몇 중 몇, 걸린 시간, 막대)
 
          모식도의 요소는 전부 Controls 폴더의 UserControl이다. 모양을 고치려면 그 XAML을 열면 된다:
            ChamberUnit(챔버 한 기), TransferUnit(TM), RobotArm(로봇), WaferDisc(웨이퍼), GateValve(게이트),
            ValveSymbol(밸브), PumpSymbol(펌프), ExhaustLine·VentLine(배기·벤트 배관), ModuleTag(표시창),
-           CassetteMark(LL 안의 카세트), CassettePanel(카세트 슬롯 목록)
+           CassetteMark(LL 안의 카세트), CassettePanel(카세트 슬롯 목록), RunProgressLine(진행 현황 한 줄)
          이 화면은 그것들을 놓을 자리와 바인딩만 정한다.
 
          좌표: TM 중심이 (610, 262). LL은 아래(90도), PM1은 왼쪽 위(210도), PM2는 오른쪽 위(330도).
@@ -166,54 +166,74 @@
         </Border>
 
         <!-- ===== 모듈 상태 목록: 운전 상태, 진행 중인 스텝, Fault. 압력·온도는 모식도의 표시창에 있다 ===== -->
-        <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                CornerRadius="5" Padding="12,10,12,4" VerticalAlignment="Top">
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Style="{StaticResource SectionTitle}" Text="모듈 상태" />
-                <ItemsControl ItemsSource="{Binding Modules}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,7">
-                                <StackPanel>
-                                    <DockPanel>
-                                        <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" MinWidth="68"
-                                                Background="{Binding State, Converter={StaticResource StatusBrush}}">
-                                            <TextBlock Style="{StaticResource BadgeText}" Text="{Binding State}" FontSize="11" HorizontalAlignment="Center" />
-                                        </Border>
-                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
-                                    </DockPanel>
-                                    <TextBlock Text="{Binding Step}" FontSize="12" Height="16" Margin="0,3,0,0" Foreground="{StaticResource SubtleBrush}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding FaultText}" FontSize="12" Foreground="{StaticResource FaultBrush}" TextWrapping="Wrap" Margin="0,2,0,0"
-                                               Visibility="{Binding FaultText, Converter={StaticResource EmptyToCollapsed}}" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <!-- 로봇: 같은 모양의 한 칸 -->
-                <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,7" DataContext="{Binding Robot}">
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                        CornerRadius="5" Padding="12,10,12,4">
                     <StackPanel>
-                        <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding WaferText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <TextBlock Text="Robot" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <TextBlock Text="{Binding StatusText}" FontSize="12" Height="16" Margin="0,3,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="{StaticResource SubtleBrush}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsFaulted}" Value="True">
-                                            <Setter Property="Foreground" Value="{StaticResource FaultBrush}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="모듈 상태" />
+                        <ItemsControl ItemsSource="{Binding Modules}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,7">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" MinWidth="68"
+                                                        Background="{Binding State, Converter={StaticResource StatusBrush}}">
+                                                    <TextBlock Style="{StaticResource BadgeText}" Text="{Binding State}" FontSize="11" HorizontalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding Step}" FontSize="12" Height="16" Margin="0,3,0,0" Foreground="{StaticResource SubtleBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding FaultText}" FontSize="12" Foreground="{StaticResource FaultBrush}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                       Visibility="{Binding FaultText, Converter={StaticResource EmptyToCollapsed}}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- 로봇: 같은 모양의 한 칸 -->
+                        <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="0,7" DataContext="{Binding Robot}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding WaferText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="Robot" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding StatusText}" FontSize="12" Height="16" Margin="0,3,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource SubtleBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsFaulted}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource FaultBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- ===== 진행 현황: 지금 도는 Lot 레시피와 PM마다 Process 레시피가 몇 중 몇까지 왔는지, 시간이 얼마나 걸렸는지 ===== -->
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                        CornerRadius="5" Padding="12,10,12,2" Margin="0,8,0,0" DataContext="{Binding Progress}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="진행 현황" />
+                        <controls:RunProgressLine DataContext="{Binding Lot}" />
+                        <ItemsControl ItemsSource="{Binding Chambers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <controls:RunProgressLine />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </Border>
             </StackPanel>
-        </Border>
+        </ScrollViewer>
     </Grid>
 </UserControl>

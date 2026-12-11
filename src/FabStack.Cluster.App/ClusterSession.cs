@@ -211,7 +211,7 @@ namespace FabStack.Cluster.App
 
                 bool present = SlotWafer(cassette, number) is not null;
                 slots.Add(new SlotSnapshot(number, HasWafer: true, present, wafer.State,
-                                           $"{wafer.Recipe.Name} v{wafer.Recipe.Version}", wafer.Chamber ?? "자동", wafer.ProcessedBy ?? ""));
+                                           $"{wafer.Recipe.Name} v{wafer.Recipe.Version}", wafer.Chamber ?? "자동"));
             }
 
             LotSnapshot lot = new LotSnapshot(
@@ -220,7 +220,7 @@ namespace FabStack.Cluster.App
                 tool.StartPermissive.IsAllowed, tool.StartPermissive.BlockedReasonsText,
                 tool.UnloadPermissive.IsAllowed, tool.UnloadPermissive.BlockedReasonsText,
                 tool.Recovering, tool.ResetPermissive.IsAllowed, tool.ResetPermissive.BlockedReasonsText,
-                tool.LotStartedAt, tool.LotElapsed);
+                tool.LotElapsed);
 
             return new ClusterSnapshot(
                 Connected: connected(),
