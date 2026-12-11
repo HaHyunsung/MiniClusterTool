@@ -427,6 +427,91 @@ namespace FabStack.Core.Tests
             Assert.Equal(1, recipes.GetLatest("Hot")!.Version);
         }
 
+        // 레시피 삭제: 쓰이고 있으면 막고, 지우기 전에 한 번 더 묻고, 지우면 목록과 상단 선택에서 사라진다
+        [Fact]
+        public void Recipe_Delete_BlockedWhileUsed_AsksFirst_ThenRemovesFromLists()
+        {
+            FakePrompt prompt = new();
+            MainViewModel vm = new MainViewModel(session, recipes, lotRecipes, queries, now: () => time, prompt: prompt);
+            RecipeViewModel recipe = vm.Recipe;
+            session.Snapshot = Sample();
+            vm.Refresh();
+            vm.SelectedTab = 2;
+            Assert.Equal(("Demo", "Demo-Lot"), (recipe.SelectedProcess, recipe.SelectedLot));
+
+            // Lot 레시피가 쓰는 Process 레시피는 지울 수 없다(묻지도 않는다)
+            recipe.DeleteProcessCommand.Execute(null);
+            Assert.True(recipe.ProcessHasError);
+            Assert.Equal("삭제 안 됨: Lot 레시피 Demo-Lot에서 사용 중", recipe.ProcessMessage);
+            Assert.Equal(0, prompt.Asked);
+
+            // 시작해서 배출하지 않은 랏이 쓰는 Lot 레시피는 지울 수 없다
+            session.Snapshot = Sample() with { Lot = Lot(LotState.Running) with { RecipeVersion = 1 } };
+            vm.Refresh();
+            recipe.DeleteLotCommand.Execute(null);
+            Assert.True(recipe.LotHasError);
+            Assert.StartsWith("삭제 안 됨: 진행 중인 랏이 사용 중", recipe.LotMessage);
+            Assert.Equal(0, prompt.Asked);
+
+            // 랏을 배출한 뒤: 아니오를 누르면 그대로다
+            session.Snapshot = Sample();
+            vm.Refresh();
+            recipe.DeleteLotCommand.Execute(null);
+            Assert.Equal(1, prompt.Asked);
+            Assert.Equal(new[] { "Demo-Lot" }, recipe.LotNames);
+
+            // 예를 누르면 지워지고 상단의 Lot 레시피 목록에서도 빠진다. 남은 레시피가 없으면 빈 새 레시피 화면이 된다
+            prompt.Answer = true;
+            recipe.DeleteLotCommand.Execute(null);
+            Assert.False(recipe.LotHasError);
+            Assert.StartsWith("삭제: Demo-Lot", recipe.LotMessage);
+            Assert.Empty(recipe.LotNames);
+            Assert.Null(recipe.SelectedLot);
+            Assert.Equal(("", "새 레시피"), (recipe.LotName, recipe.LotVersionText));
+            Assert.False(recipe.DeleteLotCommand.CanExecute(null));            // 고른 것이 없으면 버튼이 꺼진다
+            Assert.Empty(vm.LotRecipeNames);
+            Assert.Null(vm.SelectedLotRecipe);
+            Assert.Null(lotRecipes.GetLatest("Demo-Lot"));
+
+            // 이제 쓰는 곳이 없으니 Process 레시피도 지울 수 있다
+            recipe.DeleteProcessCommand.Execute(null);
+            Assert.False(recipe.ProcessHasError);
+            Assert.StartsWith("삭제: Demo", recipe.ProcessMessage);
+            Assert.Empty(recipe.ProcessNames);
+            Assert.Null(recipe.BulkProcess);
+            Assert.False(recipe.DeleteProcessCommand.CanExecute(null));
+
+            // 같은 이름으로 다시 저장하면 되살아난다
+            recipe.ProcessName = "Demo";
+            recipe.ProcessSteps[0].Gases[0].IsOpen = true;
+            recipe.SaveProcessCommand.Execute(null);
+            Assert.StartsWith("저장: Demo v2", recipe.ProcessMessage);
+            Assert.Equal(new[] { "Demo" }, recipe.ProcessNames);
+            Assert.True(recipe.DeleteProcessCommand.CanExecute(null));
+        }
+
+        // 진행 중인 랏이 쓰는 Process 레시피는, Lot 레시피의 최신 버전이 더는 쓰지 않아도 지울 수 없다
+        [Fact]
+        public void Recipe_DeleteProcess_BlockedWhileRunningLotUsesIt()
+        {
+            recipes.SaveNewVersion(TestLots.Process("Hot"));
+            lotRecipes.SaveNewVersion(new LotRecipe("Demo-Lot", new[] { new LotSlot(1, "Hot") }));    // v2는 Hot만 쓴다. 랏은 v1(Demo)로 도는 중
+            session.Snapshot = Sample() with { Lot = Lot(LotState.Running) with { RecipeVersion = 1 } };
+            main.Refresh();
+            main.SelectedTab = 2;
+
+            main.Recipe.SelectedProcess = "Demo";
+            main.Recipe.DeleteProcessCommand.Execute(null);
+            Assert.StartsWith("삭제 안 됨: 진행 중인 랏이 사용 중", main.Recipe.ProcessMessage);
+            Assert.NotNull(recipes.GetLatest("Demo"));
+
+            session.Snapshot = Sample();                                // 랏 배출 뒤
+            main.Refresh();
+            main.Recipe.DeleteProcessCommand.Execute(null);
+            Assert.Equal(new[] { "Hot" }, main.Recipe.ProcessNames);
+            Assert.Equal("Hot", main.Recipe.SelectedProcess);           // 남은 첫 번째 레시피를 보여 준다
+        }
+
         // Lot 레시피: 슬롯별 웨이퍼·Process 레시피·챔버를 고쳐 검증하고 저장하면 상단 목록에도 나타난다
         [Fact]
         public void Recipe_LotSave_ValidatesSlots_AndUpdatesTopBarList()

@@ -23,6 +23,7 @@ namespace FabStack.Cluster.App.ViewModels
         private readonly IClusterSession session;
         private readonly ILotRecipeRepository lotRecipes;
         private readonly Func<DateTimeOffset> now;
+        private LotSnapshot? currentLot;        // 마지막으로 읽은 랏 상태. 레시피 화면이 "진행 중인 랏이 쓰는 레시피"를 가릴 때 본다
         private bool isConnected;
         private OperationMode mode;
         private OperationState toolState;
@@ -132,7 +133,7 @@ namespace FabStack.Cluster.App.ViewModels
 
         #region Constructor
         // now: 메시지에 찍을 시각. 테스트에서 고정하려고 받는다
-        // prompt: 데이터 리셋 전에 묻는 창구. 없으면 묻지 않고 실행한다
+        // prompt: 데이터 리셋과 레시피 삭제 전에 묻는 창구. 없으면 묻지 않고 실행한다
         public MainViewModel(IClusterSession session, IRecipeRepository recipes, ILotRecipeRepository lotRecipes, IHistoryQueries queries,
                              Func<DateTimeOffset>? now = null, IUserPrompt? prompt = null)
         {
@@ -141,7 +142,8 @@ namespace FabStack.Cluster.App.ViewModels
             this.now = now ?? (() => DateTimeOffset.Now);
 
             Manual = new ManualViewModel(session, Report);
-            Recipe = new RecipeViewModel(recipes, lotRecipes, session.Layout, onSaved: ReloadLotRecipes);
+            Recipe = new RecipeViewModel(recipes, lotRecipes, session.Layout, onSaved: ReloadLotRecipes,
+                                         prompt: prompt, currentLot: () => currentLot);
             History = new HistoryViewModel(queries, this.now);
 
             ClearFaultCommand = new RelayCommand(() => Report(session.Execute(ToolCommand.ClearFault)));
@@ -183,6 +185,7 @@ namespace FabStack.Cluster.App.ViewModels
             RunBlocked = snapshot.Tool.RunBlocked;
 
             LotSnapshot lot = snapshot.Lot;
+            currentLot = lot;
             int wafers = lot.Slots.Count(slot => slot.HasWafer);
             int done = lot.Slots.Count(slot => slot.HasWafer && slot.Present && slot.State == WaferState.Processed);
             LotState = lot.State;

@@ -32,39 +32,63 @@ namespace FabStack.Core.Tests
         public void Record(LotRecord record) => Lots.Add(record);
     }
 
-    // 메모리 Process 레시피 저장소. 규칙은 DB 저장소와 같다(버전은 추가만)
+    // 메모리 Process 레시피 저장소. 규칙은 DB 저장소와 같다(버전은 추가만, 삭제는 숨김).
+    // 이력이 없는 저장소라서 삭제 결과는 항상 Hidden이고, 숨긴 이름으로 다시 저장하면 버전이 이어진다
     internal sealed class MemoryRecipes : IRecipeRepository
     {
         private readonly List<ProcessRecipe> items = new();
+        private readonly HashSet<string> deleted = new();
 
-        public IReadOnlyList<string> GetNames() => items.Select(item => item.Name).Distinct().OrderBy(name => name).ToList();
-        public ProcessRecipe? GetLatest(string name) => items.Where(item => item.Name == name).OrderBy(item => item.Version).LastOrDefault();
+        public IReadOnlyList<string> GetNames() =>
+            items.Select(item => item.Name).Where(name => !deleted.Contains(name)).Distinct().OrderBy(name => name).ToList();
+        public ProcessRecipe? GetLatest(string name) => deleted.Contains(name) ? null : Latest(name);
         public ProcessRecipe? Get(string name, int version) => items.FirstOrDefault(item => item.Name == name && item.Version == version);
-        public IReadOnlyList<ProcessRecipe> GetVersions(string name) => items.Where(item => item.Name == name).OrderBy(item => item.Version).ToList();
+        public IReadOnlyList<ProcessRecipe> GetVersions(string name) =>
+            deleted.Contains(name) ? new List<ProcessRecipe>() : items.Where(item => item.Name == name).OrderBy(item => item.Version).ToList();
 
         public ProcessRecipe SaveNewVersion(ProcessRecipe recipe)
         {
-            ProcessRecipe saved = recipe with { Version = (GetLatest(recipe.Name)?.Version ?? 0) + 1 };
+            ProcessRecipe saved = recipe with { Version = (Latest(recipe.Name)?.Version ?? 0) + 1 };
             items.Add(saved);
+            deleted.Remove(recipe.Name);
             return saved;
         }
+
+        public RecipeDeleteResult Delete(string name) =>
+            GetLatest(name) is null ? RecipeDeleteResult.NotFound
+            : deleted.Add(name) ? RecipeDeleteResult.Hidden : RecipeDeleteResult.NotFound;
+
+        private ProcessRecipe? Latest(string name) => items.Where(item => item.Name == name).OrderBy(item => item.Version).LastOrDefault();
     }
 
     internal sealed class MemoryLotRecipes : ILotRecipeRepository
     {
         private readonly List<LotRecipe> items = new();
+        private readonly HashSet<string> deleted = new();
 
-        public IReadOnlyList<string> GetNames() => items.Select(item => item.Name).Distinct().OrderBy(name => name).ToList();
-        public LotRecipe? GetLatest(string name) => items.Where(item => item.Name == name).OrderBy(item => item.Version).LastOrDefault();
+        public IReadOnlyList<string> GetNames() =>
+            items.Select(item => item.Name).Where(name => !deleted.Contains(name)).Distinct().OrderBy(name => name).ToList();
+        public LotRecipe? GetLatest(string name) => deleted.Contains(name) ? null : Latest(name);
         public LotRecipe? Get(string name, int version) => items.FirstOrDefault(item => item.Name == name && item.Version == version);
-        public IReadOnlyList<LotRecipe> GetVersions(string name) => items.Where(item => item.Name == name).OrderBy(item => item.Version).ToList();
+        public IReadOnlyList<LotRecipe> GetVersions(string name) =>
+            deleted.Contains(name) ? new List<LotRecipe>() : items.Where(item => item.Name == name).OrderBy(item => item.Version).ToList();
 
         public LotRecipe SaveNewVersion(LotRecipe recipe)
         {
-            LotRecipe saved = recipe with { Version = (GetLatest(recipe.Name)?.Version ?? 0) + 1 };
+            LotRecipe saved = recipe with { Version = (Latest(recipe.Name)?.Version ?? 0) + 1 };
             items.Add(saved);
+            deleted.Remove(recipe.Name);
             return saved;
         }
+
+        public RecipeDeleteResult Delete(string name) =>
+            GetLatest(name) is null ? RecipeDeleteResult.NotFound
+            : deleted.Add(name) ? RecipeDeleteResult.Hidden : RecipeDeleteResult.NotFound;
+
+        public IReadOnlyList<string> GetNamesUsing(string processRecipe) =>
+            GetNames().Where(name => GetLatest(name)!.Slots.Any(slot => slot.ProcessRecipe == processRecipe)).ToList();
+
+        private LotRecipe? Latest(string name) => items.Where(item => item.Name == name).OrderBy(item => item.Version).LastOrDefault();
     }
 
     // 정해 둔 이력을 돌려주는 조회. 기간은 보지 않고 부른 횟수만 센다

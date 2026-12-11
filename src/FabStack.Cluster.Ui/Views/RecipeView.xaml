@@ -4,7 +4,8 @@
              FontSize="12">
     <!-- DataContext: RecipeViewModel.
          왼쪽은 Process 레시피(챔버가 웨이퍼 한 장에 하는 공정: 온도 하나 + 스텝 여러 개), 오른쪽은 Lot 레시피(카세트 슬롯별로 무엇을 어디서 돌릴지).
-         저장은 언제나 새 버전 추가이고, 검증에 걸리면 저장하지 않고 이유를 보여 준다 -->
+         저장은 언제나 새 버전 추가이고, 검증에 걸리면 저장하지 않고 이유를 보여 준다.
+         [레시피 삭제]는 왼쪽 목록에서 고른 레시피를 지운다(누르면 한 번 더 묻는다). 스텝 줄의 [삭제]는 그 줄만 지운다 -->
     <UserControl.Resources>
         <Style x:Key="Panel" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource PanelBrush}" />
@@ -207,9 +208,12 @@
                         </ScrollViewer>
                     </Border>
 
-                    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0">
-                        <Button Style="{StaticResource ActionButton}" Content="새 버전으로 저장" Command="{Binding SaveProcessCommand}" />
-                    </StackPanel>
+                    <!-- 저장은 왼쪽, 삭제는 잘못 누르지 않게 오른쪽 끝에 떨어뜨려 둔다 -->
+                    <DockPanel Grid.Row="4" Margin="0,8,0,0" LastChildFill="False">
+                        <Button DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Content="새 버전으로 저장" Command="{Binding SaveProcessCommand}" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource ActionButton}" Content="레시피 삭제" Command="{Binding DeleteProcessCommand}"
+                                ToolTip="목록에서 고른 Process 레시피를 삭제" />
+                    </DockPanel>
 
                     <!-- 저장·검증 결과. 오류면 빨간 글자 -->
                     <TextBlock Grid.Row="5" Text="{Binding ProcessMessage}" TextWrapping="Wrap" Margin="0,8,0,0" MinHeight="32">
@@ -329,10 +333,12 @@
                         </ScrollViewer>
                     </Border>
 
-                    <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,8,0,0">
-                        <Button Style="{StaticResource ActionButton}" Content="검증" Command="{Binding CheckLotCommand}" />
-                        <Button Style="{StaticResource ActionButton}" Content="새 버전으로 저장" Command="{Binding SaveLotCommand}" Margin="6,0,0,0" />
-                    </StackPanel>
+                    <DockPanel Grid.Row="4" Margin="0,8,0,0" LastChildFill="False">
+                        <Button DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Content="검증" Command="{Binding CheckLotCommand}" />
+                        <Button DockPanel.Dock="Left" Style="{StaticResource ActionButton}" Content="새 버전으로 저장" Command="{Binding SaveLotCommand}" Margin="6,0,0,0" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource ActionButton}" Content="레시피 삭제" Command="{Binding DeleteLotCommand}"
+                                ToolTip="목록에서 고른 Lot 레시피를 삭제" />
+                    </DockPanel>
 
                     <!-- 저장·검증 결과. 오류면 빨간 글자 -->
                     <TextBlock Grid.Row="5" Text="{Binding LotMessage}" TextWrapping="Wrap" Margin="0,8,0,0" MinHeight="32">

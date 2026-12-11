@@ -10,8 +10,8 @@ namespace FabStack.Cluster.Infrastructure
         string Host = "127.0.0.1",
         int Port = 15000,
         string DatabasePath = "cluster.db",
-        string RecipeName = "Demo",             // 기본 Process 레시피 이름 (DB에 없을 때 만든다)
-        string LotRecipeName = "Demo-Lot",      // 기본 Lot 레시피 이름 (DB에 Lot 레시피가 하나도 없을 때 만든다)
+        string RecipeName = "Demo",             // 기본 Process 레시피 이름 (DB에 처음 한 번만 만든다)
+        string LotRecipeName = "Demo-Lot",      // 기본 Lot 레시피 이름 (DB에 처음 한 번만 만든다)
         int ChamberCount = 2,
         int SlotCount = 10);                    // 카세트 슬롯 수
 
@@ -114,20 +114,32 @@ namespace FabStack.Cluster.Infrastructure
         public async ValueTask DisposeAsync() => await StopAsync();
 
         // 처음 실행한 DB에는 레시피가 없다. 바로 돌려 볼 수 있게 기본 Process 레시피와,
-        // 모든 슬롯을 그 레시피로 자동 챔버에서 처리하는 기본 Lot 레시피, 그리고 시연용 레시피(DemoRecipes)를 넣어 둔다
+        // 모든 슬롯을 그 레시피로 자동 챔버에서 처리하는 기본 Lot 레시피, 그리고 시연용 레시피(DemoRecipes)를 넣어 둔다.
+        // 기본 레시피는 이름마다 한 번만 넣는다(Database.ClaimSeed). 운전자가 지운 것을 다음 기동 때 다시 만들지 않는다
         private void SeedRecipes(RuntimeOptions options)
         {
-            if (Recipes.GetLatest(options.RecipeName) is null)
-                Recipes.SaveNewVersion(new ProcessRecipe(options.RecipeName, Temperature: 200, Steps: DemoSteps(), RampTimeout: TimeSpan.FromSeconds(15)));
+            SeedProcess(new ProcessRecipe(options.RecipeName, Temperature: 200, Steps: DemoSteps(), RampTimeout: TimeSpan.FromSeconds(15)));
+            SeedLot(new LotRecipe(options.LotRecipeName,
+                                  Enumerable.Range(1, options.SlotCount).Select(slot => new LotSlot(slot, options.RecipeName)).ToList()));
 
-            if (LotRecipes.GetNames().Count == 0)
-                LotRecipes.SaveNewVersion(new LotRecipe(options.LotRecipeName,
-                    Enumerable.Range(1, options.SlotCount).Select(slot => new LotSlot(slot, options.RecipeName)).ToList()));
-
-            // 시연용 레시피(ALD 사이클 공정 + 4매 랏). 이미 쓰던 DB에도 이 이름이 없으면 넣는다
+            // 시연용 레시피(ALD 사이클 공정 + 4매 랏). 이미 쓰던 DB에도 한 번 넣는다
             if (options.SlotCount < DemoRecipes.WaferCount) return;
-            if (Recipes.GetLatest(DemoRecipes.ProcessName) is null) Recipes.SaveNewVersion(DemoRecipes.Process());
-            if (LotRecipes.GetLatest(DemoRecipes.LotName) is null) LotRecipes.SaveNewVersion(DemoRecipes.Lot());
+            SeedProcess(DemoRecipes.Process());
+            SeedLot(DemoRecipes.Lot());
+        }
+
+        private void SeedProcess(ProcessRecipe recipe)
+        {
+            if (Database.ClaimSeed("Process", recipe.Name) && Recipes.GetLatest(recipe.Name) is null)
+                Recipes.SaveNewVersion(recipe);
+        }
+
+        // 슬롯이 가리키는 Process 레시피가 없으면(운전자가 지웠으면) 넣지 않는다
+        private void SeedLot(LotRecipe recipe)
+        {
+            if (Database.ClaimSeed("Lot", recipe.Name) && LotRecipes.GetLatest(recipe.Name) is null
+                && recipe.Slots.All(slot => Recipes.GetLatest(slot.ProcessRecipe) is not null))
+                LotRecipes.SaveNewVersion(recipe);
         }
 
         // 켠 직후(None)에는 장비가 어떤 상태로 있는지 모른다. 장비와 통신이 되면 Abort를 한 번 실행해

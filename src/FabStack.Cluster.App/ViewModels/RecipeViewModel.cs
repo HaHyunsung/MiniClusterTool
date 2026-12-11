@@ -104,6 +104,11 @@ namespace FabStack.Cluster.App.ViewModels
     // - 저장은 항상 새 버전 추가다. 이미 저장된 버전은 바뀌지 않으므로, 지난 처리 이력이 가리키는 조건은 그대로 남는다.
     // - 검증(RecipeRules)에 걸리면 저장하지 않고 이유를 보여 준다. 랏을 시작할 때도 같은 규칙으로 다시 검증한다.
     // - 진행 중인 랏은 시작할 때의 버전으로 끝까지 돈다. 새 버전은 다음 랏부터 쓰인다.
+    //
+    // 삭제 규칙
+    // - 목록에서 고른(저장된) 레시피를 지운다. 누르면 한 번 더 묻는다.
+    // - Lot 레시피의 최신 버전이 쓰고 있는 Process 레시피, 시작해서 아직 배출하지 않은 랏이 쓰는 레시피는 지울 수 없다.
+    // - 지운 레시피는 목록에서 사라지고 새 랏에 쓸 수 없다. 이력이 가리키는 버전 기록은 저장소가 남겨 둔다(IRecipeRepository 설명 참고).
     // DB는 화면을 열 때와 저장할 때만 읽고 쓴다(작은 조회라 화면 스레드에서 바로 한다)
     public sealed class RecipeViewModel : ObservableObject
     {
@@ -114,6 +119,8 @@ namespace FabStack.Cluster.App.ViewModels
         private readonly ILotRecipeRepository lotRecipes;
         private readonly ToolLayout layout;
         private readonly Action? onSaved;
+        private readonly IUserPrompt? prompt;
+        private readonly Func<LotSnapshot?>? currentLot;
 
         private string? selectedProcess;
         private string processName = "";
@@ -142,7 +149,10 @@ namespace FabStack.Cluster.App.ViewModels
             get => selectedProcess;
             set
             {
-                if (SetProperty(ref selectedProcess, value) && value is not null) ShowProcess(recipes.GetLatest(value));
+                if (!SetProperty(ref selectedProcess, value)) return;
+
+                DeleteProcessCommand.RaiseCanExecuteChanged();
+                if (value is not null) ShowProcess(recipes.GetLatest(value));
             }
         }
 
@@ -165,7 +175,10 @@ namespace FabStack.Cluster.App.ViewModels
             get => selectedLot;
             set
             {
-                if (SetProperty(ref selectedLot, value) && value is not null) ShowLot(lotRecipes.GetLatest(value));
+                if (!SetProperty(ref selectedLot, value)) return;
+
+                DeleteLotCommand.RaiseCanExecuteChanged();
+                if (value is not null) ShowLot(lotRecipes.GetLatest(value));
             }
         }
 
@@ -182,21 +195,28 @@ namespace FabStack.Cluster.App.ViewModels
         public RelayCommand NewProcessCommand { get; }
         public RelayCommand AddStepCommand { get; }         // 맨 아래에 스텝 추가 (마지막 스텝의 시간을 물려받고 가스는 전부 닫힘)
         public RelayCommand SaveProcessCommand { get; }
+        public RelayCommand DeleteProcessCommand { get; }   // 목록에서 고른 레시피 삭제. 고른 것이 없으면 꺼진다
         public RelayCommand NewLotCommand { get; }
         public RelayCommand FillAllCommand { get; }         // 모든 슬롯에 웨이퍼 + 일괄 값
         public RelayCommand ClearAllCommand { get; }        // 모든 슬롯 비우기
         public RelayCommand CheckLotCommand { get; }        // 저장하지 않고 검증만
         public RelayCommand SaveLotCommand { get; }
+        public RelayCommand DeleteLotCommand { get; }
         #endregion
 
         #region Constructor
-        // onSaved: 저장할 때마다 불린다(상단의 Lot 레시피 목록을 다시 읽게 하려고)
-        public RecipeViewModel(IRecipeRepository recipes, ILotRecipeRepository lotRecipes, ToolLayout layout, Action? onSaved = null)
+        // onSaved: 저장하거나 삭제할 때마다 불린다(상단의 Lot 레시피 목록을 다시 읽게 하려고)
+        // prompt: 삭제 전에 묻는 창구. 없으면 묻지 않고 지운다
+        // currentLot: 지금 장비에 있는 랏. 그 랏이 쓰는 레시피는 지우지 못하게 하려고 받는다. 없으면 보지 않는다
+        public RecipeViewModel(IRecipeRepository recipes, ILotRecipeRepository lotRecipes, ToolLayout layout, Action? onSaved = null,
+                               IUserPrompt? prompt = null, Func<LotSnapshot?>? currentLot = null)
         {
             this.recipes = recipes;
             this.lotRecipes = lotRecipes;
             this.layout = layout;
             this.onSaved = onSaved;
+            this.prompt = prompt;
+            this.currentLot = currentLot;
 
             int gasCount = layout.Chambers.Count == 0 ? 0 : layout.Chambers.Max(chamber => chamber.GasCount);
             GasNames = Enumerable.Range(1, gasCount).Select(i => $"Gas{i}").ToList();
@@ -211,11 +231,13 @@ namespace FabStack.Cluster.App.ViewModels
             NewProcessCommand = new RelayCommand(NewProcess);
             AddStepCommand = new RelayCommand(() => AddStep(ProcessSteps.LastOrDefault()?.Seconds ?? 2, Array.Empty<bool>()));
             SaveProcessCommand = new RelayCommand(SaveProcess);
+            DeleteProcessCommand = new RelayCommand(DeleteProcess, () => SelectedProcess is not null);
             NewLotCommand = new RelayCommand(NewLot);
             FillAllCommand = new RelayCommand(FillAll);
             ClearAllCommand = new RelayCommand(ClearAll);
             CheckLotCommand = new RelayCommand(() => CheckLot());
             SaveLotCommand = new RelayCommand(SaveLot);
+            DeleteLotCommand = new RelayCommand(DeleteLot, () => SelectedLot is not null);
 
             NewProcess();
             NewLot();
@@ -231,7 +253,7 @@ namespace FabStack.Cluster.App.ViewModels
 
             if (SelectedProcess is null || !ProcessNames.Contains(SelectedProcess)) SelectedProcess = ProcessNames.FirstOrDefault();
             if (SelectedLot is null || !LotNames.Contains(SelectedLot)) SelectedLot = LotNames.FirstOrDefault();
-            BulkProcess ??= ProcessNames.FirstOrDefault();
+            if (BulkProcess is null || !ProcessNames.Contains(BulkProcess)) BulkProcess = ProcessNames.FirstOrDefault();
         }
 
         // 목록을 새 내용에 맞춘다. 통째로 비웠다 채우지 않고 달라진 것만 빼고 넣는다:
@@ -257,6 +279,7 @@ namespace FabStack.Cluster.App.ViewModels
         {
             selectedProcess = null;
             OnPropertyChanged(nameof(SelectedProcess));
+            DeleteProcessCommand.RaiseCanExecuteChanged();
 
             ProcessName = "";
             Temperature = 200;
@@ -366,6 +389,50 @@ namespace FabStack.Cluster.App.ViewModels
             onSaved?.Invoke();
         }
 
+        private void DeleteProcess()
+        {
+            string? name = SelectedProcess;
+            if (name is null) return;
+
+            IReadOnlyList<string> users = lotRecipes.GetNamesUsing(name);
+            if (users.Count > 0)
+            {
+                SetProcessMessage($"삭제 안 됨: Lot 레시피 {string.Join(", ", users)}에서 사용 중", error: true);
+                return;
+            }
+            if (StartedLotRecipe() is LotRecipe started && started.Slots.Any(slot => slot.ProcessRecipe == name))
+            {
+                SetProcessMessage("삭제 안 됨: 진행 중인 랏이 사용 중. 랏을 배출한 뒤에 삭제할 수 있습니다", error: true);
+                return;
+            }
+            if (prompt is not null && !prompt.Confirm("Process 레시피 삭제", DeleteQuestion("Process", name))) return;
+
+            RecipeDeleteResult result = recipes.Delete(name);
+            Reload();
+            if (SelectedProcess is null) NewProcess();
+            SetProcessMessage(DeleteMessage(name, result), error: result == RecipeDeleteResult.NotFound);
+            onSaved?.Invoke();
+        }
+
+        // 시작해서 아직 배출하지 않은 랏의 Lot 레시피(시작할 때 고정된 버전). 그런 랏이 없으면 null
+        private LotRecipe? StartedLotRecipe()
+        {
+            LotSnapshot? lot = currentLot?.Invoke();
+            if (lot is null || lot.State == LotState.None || lot.RecipeName.Length == 0) return null;
+
+            return lotRecipes.Get(lot.RecipeName, lot.RecipeVersion);
+        }
+
+        private static string DeleteQuestion(string kind, string name) =>
+            $"삭제할 {kind} 레시피: {name}\n\n목록에서 사라지고 새 랏에 쓸 수 없게 됩니다.\n지난 이력에 남은 기록은 그대로 조회됩니다. 계속할까요?";
+
+        private static string DeleteMessage(string name, RecipeDeleteResult result) => result switch
+        {
+            RecipeDeleteResult.Removed => $"삭제: {name}",
+            RecipeDeleteResult.Hidden => $"삭제: {name}. 이력이 참조하는 버전 기록은 보존됩니다",
+            _ => $"삭제 안 됨: 이미 없는 레시피 ({name})"
+        };
+
         private void SetProcessMessage(string message, bool error)
         {
             ProcessMessage = message;
@@ -378,6 +445,7 @@ namespace FabStack.Cluster.App.ViewModels
         {
             selectedLot = null;
             OnPropertyChanged(nameof(SelectedLot));
+            DeleteLotCommand.RaiseCanExecuteChanged();
 
             LotName = "";
             foreach (LotSlotRowViewModel row in LotSlots)
@@ -473,6 +541,26 @@ namespace FabStack.Cluster.App.ViewModels
             selectedLot = null;
             SelectedLot = saved.Name;
             SetLotMessage($"저장: {saved.Name} v{saved.Version}. 다음에 시작하는 랏부터 쓰입니다", error: false);
+            onSaved?.Invoke();
+        }
+
+        private void DeleteLot()
+        {
+            string? name = SelectedLot;
+            if (name is null) return;
+
+            LotSnapshot? lot = currentLot?.Invoke();
+            if (lot is not null && lot.State != LotState.None && lot.RecipeName == name)
+            {
+                SetLotMessage("삭제 안 됨: 진행 중인 랏이 사용 중. 랏을 배출한 뒤에 삭제할 수 있습니다", error: true);
+                return;
+            }
+            if (prompt is not null && !prompt.Confirm("Lot 레시피 삭제", DeleteQuestion("Lot", name))) return;
+
+            RecipeDeleteResult result = lotRecipes.Delete(name);
+            Reload();
+            if (SelectedLot is null) NewLot();
+            SetLotMessage(DeleteMessage(name, result), error: result == RecipeDeleteResult.NotFound);
             onSaved?.Invoke();
         }
 

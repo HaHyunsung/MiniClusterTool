@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using Dapper;
 using Microsoft.Data.Sqlite;
 
@@ -13,10 +15,15 @@ namespace FabStack.Cluster.Infrastructure
     //   슬롯은 Process 레시피의 이름(Recipe.Id)을 가리킨다. 버전은 랏을 시작할 때 최신으로 정해져 처리 이력에 남는다.
     // - 처리 이력: WaferHistory가 RecipeVersion.Id를, LotHistory가 LotRecipeVersion.Id를 참조한다.
     //   레시피가 나중에 바뀌어도 당시 조건을 그대로 찾을 수 있다.
+    // - 레시피 삭제: Recipe/LotRecipe의 DeletedAt에 시각을 적어 숨긴다(NULL = 사용 중). 이력이 버전 행을 가리키고 있으면
+    //   행은 남기고, 가리키는 이력이 없으면 버전·스텝·슬롯 행까지 실제로 지운다(PurgeDeletedRecipes).
+    //   같은 이름으로 다시 저장하면 DeletedAt을 비워 되살리고 버전 번호를 이어 간다.
+    // - 기본 레시피: 한 번 넣은 기본 레시피의 이름을 SeededRecipe에 적어 둔다. 운전자가 지운 기본 레시피를 다음 기동 때 다시 만들지 않기 위해서다.
     // - 알람: 발생 때 INSERT, 해제 때 ClearedAt만 UPDATE. 활성 알람 = ClearedAt IS NULL.
     // - 시각은 UTC 밀리초 정수. 정렬과 범위 검색이 단순하고 문자열보다 작다.
     // - 인덱스: 이력은 시각 범위로 조회하므로 시각에. 활성 알람은 부분 인덱스(ClearedAt IS NULL)로 따로.
-    // - 정리 정책: 기동 시 보존 기간이 지난 처리 이력·랏 이력과 해제된 알람을 지운다. 레시피 버전은 이력이 참조하므로 지우지 않는다.
+    // - 정리 정책: 기동 시 보존 기간이 지난 처리 이력·랏 이력과 해제된 알람을 지운다.
+    //   사용 중인 레시피의 버전은 지우지 않는다. 삭제(숨김)한 레시피는 가리키던 이력이 다 지워지면 이때 함께 지운다.
     public sealed class SqliteDatabase
     {
         #region Fields
@@ -142,6 +149,18 @@ namespace FabStack.Cluster.Infrastructure
 
             DROP TABLE RecipeGas;
             ALTER TABLE RecipeVersion DROP COLUMN HoldTimeMs;
+            """,
+
+            // 4판: 레시피 삭제(숨김)와, 이미 넣은 기본 레시피 기억
+            """
+            ALTER TABLE Recipe ADD COLUMN DeletedAt INTEGER;
+            ALTER TABLE LotRecipe ADD COLUMN DeletedAt INTEGER;
+
+            CREATE TABLE SeededRecipe (
+                Kind        TEXT    NOT NULL,
+                Name        TEXT    NOT NULL,
+                PRIMARY KEY (Kind, Name)
+            );
             """
         };
 
@@ -190,7 +209,57 @@ namespace FabStack.Cluster.Infrastructure
             connection.Execute("DELETE FROM Alarm WHERE ClearedAt < @cutoffMs;", new { cutoffMs }, transaction);
             connection.Execute("DELETE FROM WaferHistory WHERE StartedAt < @cutoffMs;", new { cutoffMs }, transaction);
             connection.Execute("DELETE FROM LotHistory WHERE StartedAt < @cutoffMs;", new { cutoffMs }, transaction);
+            PurgeDeletedRecipes(connection, transaction);          // 이력이 지워져 더는 참조되지 않는 삭제 레시피
             transaction.Commit();
+        }
+
+        // 기본 레시피를 넣어도 되는지 묻는다. 그 이름을 처음 묻는 것이면 적어 두고 true, 전에 물은 적이 있으면 false.
+        // kind: "Process" 또는 "Lot"
+        public bool ClaimSeed(string kind, string name)
+        {
+            using SqliteConnection connection = Open();
+            return connection.Execute("INSERT OR IGNORE INTO SeededRecipe (Kind, Name) VALUES (@kind, @name);", new { kind, name }) == 1;
+        }
+
+        // 삭제(숨김)한 레시피 가운데 이력이 더는 참조하지 않는 것을 버전·스텝·슬롯 행까지 지운다.
+        // Lot 레시피를 먼저 지운다: 지워진 Lot 레시피의 슬롯이 붙잡고 있던 Process 레시피도 이어서 지울 수 있게 된다.
+        // 사용 중인 Lot 레시피의 옛 버전이 가리키는 Process 레시피는 숨긴 채로 남는다(옛 버전 내용을 보여 줘야 하므로)
+        internal static void PurgeDeletedRecipes(SqliteConnection connection, SqliteTransaction transaction)
+        {
+            List<long> lots = connection.Query<long>("""
+                SELECT l.Id FROM LotRecipe l
+                WHERE l.DeletedAt IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM LotHistory h
+                                  JOIN LotRecipeVersion lv ON lv.Id = h.LotRecipeVersionId
+                                  WHERE lv.LotRecipeId = l.Id);
+                """, transaction: transaction).ToList();
+            if (lots.Count > 0)
+            {
+                connection.Execute("""
+                    DELETE FROM LotRecipeSlot WHERE LotRecipeVersionId IN (SELECT Id FROM LotRecipeVersion WHERE LotRecipeId IN @lots);
+                    DELETE FROM LotRecipeVersion WHERE LotRecipeId IN @lots;
+                    DELETE FROM LotRecipe WHERE Id IN @lots;
+                    """, new { lots }, transaction);
+            }
+
+            List<long> recipes = connection.Query<long>("""
+                SELECT r.Id FROM Recipe r
+                WHERE r.DeletedAt IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM WaferHistory w
+                                  JOIN RecipeVersion rv ON rv.Id = w.RecipeVersionId
+                                  WHERE rv.RecipeId = r.Id)
+                  AND NOT EXISTS (SELECT 1 FROM LotRecipeSlot s WHERE s.RecipeId = r.Id);
+                """, transaction: transaction).ToList();
+            if (recipes.Count > 0)
+            {
+                connection.Execute("""
+                    DELETE FROM RecipeStepGas WHERE RecipeStepId IN (
+                        SELECT s.Id FROM RecipeStep s JOIN RecipeVersion rv ON rv.Id = s.RecipeVersionId WHERE rv.RecipeId IN @recipes);
+                    DELETE FROM RecipeStep WHERE RecipeVersionId IN (SELECT Id FROM RecipeVersion WHERE RecipeId IN @recipes);
+                    DELETE FROM RecipeVersion WHERE RecipeId IN @recipes;
+                    DELETE FROM Recipe WHERE Id IN @recipes;
+                    """, new { recipes }, transaction);
+            }
         }
 
         // 아직 적용하지 않은 판을 차례로 실행한다. 판 하나는 트랜잭션 하나라서 중간에 실패하면 그 판은 통째로 취소된다

@@ -108,6 +108,150 @@ namespace FabStack.Core.Tests
             Assert.Equal(2, lotRecipes.GetLatest("Half")!.Version);
         }
 
+        // 이력이 참조하지 않는 레시피는 삭제하면 버전 기록까지 지워지고, 같은 이름으로 다시 만들면 1번부터다
+        [Fact]
+        public void Delete_UnusedRecipe_RemovesRows_SameNameStartsOver()
+        {
+            recipes.SaveNewVersion(Recipe(200));
+            recipes.SaveNewVersion(Recipe(250));
+
+            Assert.Equal(RecipeDeleteResult.Removed, recipes.Delete("Ox"));
+            Assert.Empty(recipes.GetNames());
+            Assert.Null(recipes.GetLatest("Ox"));
+            Assert.Null(recipes.Get("Ox", 1));
+            Assert.Equal(0, Count("Recipe") + Count("RecipeVersion") + Count("RecipeStep") + Count("RecipeStepGas"));
+            Assert.Equal(RecipeDeleteResult.NotFound, recipes.Delete("Ox"));        // 이미 없는 이름
+
+            Assert.Equal(1, recipes.SaveNewVersion(Recipe(300)).Version);
+        }
+
+        // 이력이 참조하는 레시피는 삭제해도 버전 기록이 남는다: 목록에서만 빠지고 이력의 조건은 그대로 읽힌다.
+        // 같은 이름으로 다시 저장하면 되살아나고 버전 번호가 이어진다
+        [Fact]
+        public async Task Delete_RecipeWithHistory_HidesIt_HistoryKeepsConditions_SameNameContinuesVersion()
+        {
+            ProcessRecipe v1 = recipes.SaveNewVersion(Recipe(200));
+            await using (SqliteHistoryWriter writer = new SqliteHistoryWriter(database))
+            {
+                writer.Start();
+                writer.Record(WaferRecord(1, v1, clock.Now));
+            }
+
+            Assert.Equal(RecipeDeleteResult.Hidden, recipes.Delete("Ox"));
+            Assert.Empty(recipes.GetNames());
+            Assert.Null(recipes.GetLatest("Ox"));
+            Assert.Empty(recipes.GetVersions("Ox"));
+            Assert.Equal(RecipeDeleteResult.NotFound, recipes.Delete("Ox"));
+
+            WaferHistoryEntry entry = Assert.Single(queries.GetRecentWafers(10));
+            Assert.Equal(("Ox", 1, 200), (entry.Recipe!.Name, entry.Recipe.Version, entry.Recipe.Temperature));
+
+            // 삭제한 Process 레시피를 가리키는 Lot 레시피는 저장되지 않는다
+            Assert.ThrowsAny<Exception>(() => lotRecipes.SaveNewVersion(new LotRecipe("Full", new[] { new LotSlot(1, "Ox") })));
+
+            ProcessRecipe again = recipes.SaveNewVersion(Recipe(300));
+            Assert.Equal(2, again.Version);                                          // v1이 두 가지 내용을 뜻하게 되지 않는다
+            Assert.Equal(new[] { "Ox" }, recipes.GetNames());
+            Assert.Equal(new[] { 1, 2 }, recipes.GetVersions("Ox").Select(r => r.Version));
+            Assert.Equal(200, Assert.Single(queries.GetRecentWafers(10)).Recipe!.Temperature);
+        }
+
+        // Lot 레시피 삭제와, Process 레시피를 쓰는 Lot 레시피 찾기
+        [Fact]
+        public async Task Delete_LotRecipe_ReleasesProcessRecipe_HistoryKeepsLotRecipeName()
+        {
+            recipes.SaveNewVersion(Recipe(200));
+            recipes.SaveNewVersion(Recipe(250) with { Name = "Anneal" });
+            LotRecipe full = lotRecipes.SaveNewVersion(new LotRecipe("Full", new[] { new LotSlot(1, "Ox"), new LotSlot(2, "Anneal") }));
+            lotRecipes.SaveNewVersion(new LotRecipe("Half", new[] { new LotSlot(1, "Ox") }));
+            lotRecipes.SaveNewVersion(new LotRecipe("Half", new[] { new LotSlot(1, "Anneal") }));      // 최신 버전은 Ox를 쓰지 않는다
+
+            Assert.Equal(new[] { "Full" }, lotRecipes.GetNamesUsing("Ox"));                         // 옛 버전에서만 쓰는 Half는 세지 않는다
+            Assert.Equal(new[] { "Full", "Half" }, lotRecipes.GetNamesUsing("Anneal"));
+            Assert.Empty(lotRecipes.GetNamesUsing("없는 레시피"));
+
+            DateTimeOffset start = clock.Now;
+            await using (SqliteHistoryWriter writer = new SqliteHistoryWriter(database))
+            {
+                writer.Start();
+                writer.Record(new LotRecord("LOT-1", full.Name, full.Version, WaferCount: 2, ProcessedCount: 2,
+                                            start, start + TimeSpan.FromMinutes(2), LotResult.Completed));
+            }
+
+            // 랏 이력이 있는 Full은 숨김, 이력이 없는 Half는 실제 삭제
+            Assert.Equal(RecipeDeleteResult.Hidden, lotRecipes.Delete("Full"));
+            Assert.Equal(RecipeDeleteResult.Removed, lotRecipes.Delete("Half"));
+            Assert.Empty(lotRecipes.GetNames());
+            Assert.Null(lotRecipes.GetLatest("Full"));
+            Assert.Equal(full.Slots, lotRecipes.Get("Full", 1)!.Slots);                             // 버전을 짚으면 읽힌다
+            Assert.Empty(lotRecipes.GetNamesUsing("Ox"));
+            LotRecord kept = Assert.Single(queries.GetLots(start - TimeSpan.FromMinutes(1), start + TimeSpan.FromHours(1)));
+            Assert.Equal(("Full", 1), (kept.RecipeName, kept.RecipeVersion));
+
+            // 숨긴 Full의 슬롯이 아직 가리키므로 Process 레시피도 숨김으로 남는다
+            Assert.Equal(RecipeDeleteResult.Hidden, recipes.Delete("Ox"));
+            Assert.Equal(new[] { "Anneal" }, recipes.GetNames());
+            Assert.Equal(new[] { new LotSlot(1, "Ox"), new LotSlot(2, "Anneal") }, lotRecipes.Get("Full", 1)!.Slots);
+
+            // 보존 기간이 지나 랏 이력이 지워지면, 다음 기동 때 숨겨 둔 Full과 Ox도 함께 지워진다
+            clock.Advance(Retention + TimeSpan.FromDays(1));
+            database.Initialize(clock.Now, Retention);
+            Assert.Equal(0, Count("LotRecipe") + Count("LotRecipeVersion") + Count("LotRecipeSlot"));
+            Assert.Equal(1, Count("Recipe"));                                                       // Anneal만 남는다
+            Assert.Equal(new[] { "Anneal" }, recipes.GetNames());
+
+            Assert.Equal(1, lotRecipes.SaveNewVersion(new LotRecipe("Full", new[] { new LotSlot(1, "Anneal") })).Version);
+        }
+
+        // 기본 레시피는 이름마다 한 번만 넣는다: 운전자가 지운 것을 다음 기동 때 다시 만들지 않으려고
+        [Fact]
+        public void ClaimSeed_TrueOnlyFirstTimePerName()
+        {
+            Assert.True(database.ClaimSeed("Process", "Demo"));
+            Assert.False(database.ClaimSeed("Process", "Demo"));
+            Assert.True(database.ClaimSeed("Lot", "Demo"));                 // 종류가 다르면 따로 센다
+            database.Initialize(clock.Now, Retention);
+            Assert.False(database.ClaimSeed("Lot", "Demo"));                // 다시 기동해도 기억한다
+        }
+
+        // 제어기를 켤 때 기본 레시피가 생기고, 운전자가 지운 기본 레시피는 다음에 켜도 다시 생기지 않는다
+        [Fact]
+        public async Task Runtime_SeedsDefaultRecipesOnce_DeletedOnesStayDeleted()
+        {
+            string runtimePath = Path.Combine(Path.GetTempPath(), $"fabstack-test-runtime-{Guid.NewGuid():N}.db");
+            RuntimeOptions options = new RuntimeOptions(DatabasePath: runtimePath);
+            try
+            {
+                await using (ClusterRuntime first = new ClusterRuntime(options))
+                {
+                    Assert.Equal(new[] { DemoRecipes.ProcessName, "Demo" }, first.Recipes.GetNames());
+                    Assert.Equal(new[] { DemoRecipes.LotName, "Demo-Lot" }, first.LotRecipes.GetNames());
+
+                    Assert.Equal(RecipeDeleteResult.Removed, first.LotRecipes.Delete("Demo-Lot"));
+                    Assert.Equal(RecipeDeleteResult.Removed, first.Recipes.Delete("Demo"));
+                }
+
+                await using (ClusterRuntime second = new ClusterRuntime(options))
+                {
+                    Assert.Equal(new[] { DemoRecipes.ProcessName }, second.Recipes.GetNames());
+                    Assert.Equal(new[] { DemoRecipes.LotName }, second.LotRecipes.GetNames());
+                }
+            }
+            finally
+            {
+                foreach (string file in new[] { runtimePath, runtimePath + "-wal", runtimePath + "-shm" })
+                    if (File.Exists(file)) File.Delete(file);
+            }
+        }
+
+        private long Count(string table)
+        {
+            using var connection = database.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT COUNT(*) FROM {table};";
+            return (long)command.ExecuteScalar()!;
+        }
+
         [Fact]
         public async Task LotHistory_KeepsRecipeVersionUsed_AndWafersQueriedByPeriod()
         {
