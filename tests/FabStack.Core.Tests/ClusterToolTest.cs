@@ -21,6 +21,7 @@ namespace FabStack.Core.Tests
         private readonly Dictionary<string, SimValve> vents = new();   // 챔버 이름 → 벤트 밸브 (이상 상황 주입용)
         private readonly Dictionary<string, SimPump> pumps = new();    // 챔버 이름 → 펌프 (이상 상황 주입용)
         private readonly Dictionary<string, SimValve> gates = new();   // PM 이름 → 슬롯 게이트 (이상 상황 주입용)
+        private readonly Dictionary<string, double> pumpRates = new(); // 챔버 이름 → 펌핑 속도 Torr/s (Build 전에 넣는다. 없으면 4000)
         private readonly CapturingHistory history = new();
 
         private SimServoAxis lift = null!;
@@ -49,7 +50,7 @@ namespace FabStack.Core.Tests
             SimValve ventValve = Valve($"{name}.Vent");
             SimAnalogSensor pressure = new SimAnalogSensor($"{name}.Pressure", 760, -1, 1000, scanCycle);
             _ = new SimVacuumModel(pressure, pump, pumpValve, ventValve,
-                                    pumpRate: 4000, ventRate: 4000, basePressure: 0.01, atmPressure: 760,
+                                    pumpRate: pumpRates.GetValueOrDefault(name, 4000), ventRate: 4000, basePressure: 0.01, atmPressure: 760,
                                     Scan, scanCycle);
             vents.Add(name, ventValve);
             pumps.Add(name, pump);
@@ -175,6 +176,47 @@ namespace FabStack.Core.Tests
             Assert.Equal(pm2.ProcessCount, Cassette.Wafers.Count(w => w.ProcessedBy == "PM2"));
             Assert.Equal(25, history.Wafers.Count);
             Assert.Null(tool.Fault);
+        }
+
+        // Run 직후 TM·PM이 펌핑하는 동안에도 LL 문이 열려 랏을 투입·시작할 수 있다. 웨이퍼 이송만 TM·PM 진공을 기다린다
+        [Fact]
+        public void Run_AcceptsLotWhileTransferModuleStillPumping_TransfersWaitForVacuum()
+        {
+            pumpRates["TM"] = 200;                                      // 대기압에서 진공까지 약 3.8초 (다른 챔버는 0.2초)
+            Build(slotCount: 3);
+
+            Assert.True(tool.Abort());
+            RunUntil(() => tool.State == OperationState.Aborted, TimeSpan.FromSeconds(3));
+            Assert.True(tool.Home());
+            RunUntil(() => tool.State == OperationState.Homed, TimeSpan.FromSeconds(10));
+            Assert.True(tool.Run());
+
+            // TM이 아직 펌핑 중인데 문이 열리고 투입·시작이 된다
+            RunUntil(() => tool.LoadPermissive.IsAllowed && tool.CurrentStep?.Name == "랏 투입 대기", TimeSpan.FromSeconds(2));
+            Assert.False(tm.Chamber.IsAtVacuum);
+            StartLot(TestLots.Job(3, TestLots.Process()));
+
+            // LL은 TM을 기다리지 않고 문을 닫아 펌핑하고, 장비는 첫 이송 앞에서 TM 진공을 기다린다
+            RunUntil(() => tool.CurrentStep?.Name == "TM·PM 진공 대기", TimeSpan.FromSeconds(2));
+            Assert.True(loadLock.Chamber.IsAtVacuum);
+            Assert.False(tm.Chamber.IsAtVacuum);
+            Assert.Equal(ValveState.Closed, loadLock.VacGate.State);
+            Assert.All(Cassette.Wafers, w => Assert.Equal(WaferState.Unprocessed, w.State));
+
+            // TM이 진공이 되기 전에는 LL 진공측 게이트가 열리지 않는다
+            bool openedEarly = false;
+            TimeSpan elapsed = TimeSpan.Zero;
+            while (tool.LotState != LotState.Completed && elapsed < TimeSpan.FromSeconds(120))
+            {
+                scanCycle.RunScans(Scan);
+                elapsed += Scan;
+                if (loadLock.VacGate.State != ValveState.Closed && !tm.Chamber.IsAtVacuum) openedEarly = true;
+            }
+
+            Assert.Equal(LotState.Completed, tool.LotState);
+            Assert.False(openedEarly);
+            Assert.Null(tool.Fault);
+            Assert.All(Cassette.Wafers, w => Assert.Equal(WaferState.Processed, w.State));
         }
 
         // 랏 단위 LL: 시작할 때 한 번 펌핑하고 끝날 때 한 번 벤트한다. 그 사이에는 계속 진공이다

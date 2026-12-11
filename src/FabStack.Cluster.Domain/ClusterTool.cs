@@ -11,6 +11,7 @@ namespace FabStack.Cluster
     // 랏 흐름 (카세트는 LL 안에 통째로 들어간다)
     //   Run(자동 운전) → LL 대기측 문 열림 → 투입(LoadLot) → 시작(StartLot, Lot 레시피 검증)
     //   → 문 닫고 LL 펌핑(한 번) → 웨이퍼를 한 장씩 LL 슬롯 ↔ PM 이송·공정 (LL은 계속 진공)
+    //     Run 직후의 TM·PM 펌핑은 투입·시작을 막지 않는다(LL 진공측 게이트가 닫혀 있어 서로 무관하다). 첫 이송 직전에만 진공을 기다린다
     //     이송마다 LL이 Z축으로 그 슬롯을 로봇 높이에 맞춘 뒤 게이트를 연다
     //   → 전부 돌아오면 LL 벤트(한 번)·문 열림 → 배출(UnloadLot) → 다음 랏 투입 대기
     //
@@ -516,12 +517,13 @@ namespace FabStack.Cluster
 
         protected override IEnumerable<Step> Running()
         {
-            // 모듈을 Auto 운전에 올린다. TM·PM은 Run 직후 스스로 진공까지 펌핑한다
+            // 모듈을 Auto 운전에 올린다. TM·PM은 Run 직후 스스로 진공까지 펌핑한다.
+            // 그 펌핑을 여기서 기다리지 않는다: LL 문을 열고 랏을 투입·시작하는 일은 TM·PM 진공과 무관하다(LL 진공측 게이트는 닫혀 있다).
+            // 진공은 웨이퍼를 처음 옮기기 직전에 한 번 확인한다(아래 3)
             foreach (ModuleBase module in modules)
                 yield return new Step($"{module.Name} Run", Action: module.Run,
                                       Until: () => module.State is OperationState.Idle or OperationState.Running);
-            yield return WaitFor("TM·PM 진공 대기", () => transferModule.Chamber.IsAtVacuum && !transferModule.Busy
-                                                          && processChambers.All(pm => pm.Chamber.IsAtVacuum && !pm.Busy));
+            bool pumped = false;
 
             while (true)
             {
@@ -586,7 +588,17 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 3) 중단된 이송으로 로봇이 들고 있는 웨이퍼: 원래 슬롯으로 회수
+                // 3) 이번 Run에서 처음 웨이퍼를 옮기기 전: TM·PM이 Run 직후에 시작한 펌핑이 끝나기를 기다린다.
+                //    LL 문 닫기·펌핑(2)과 같은 시간에 진행됐으므로 보통은 바로 지나간다
+                if (!pumped)
+                {
+                    yield return WaitFor("TM·PM 진공 대기", () => transferModule.Chamber.IsAtVacuum && !transferModule.Busy
+                                                                  && processChambers.All(pm => pm.Chamber.IsAtVacuum && !pm.Busy));
+                    pumped = !Halted;
+                    continue;
+                }
+
+                // 4) 중단된 이송으로 로봇이 들고 있는 웨이퍼: 원래 슬롯으로 회수
                 if (move is { Stage: MoveStage.OnArm } interrupted && !transferModule.TransferRequested)
                 {
                     foreach (Step step in ReturnFromArm(interrupted))
@@ -597,7 +609,7 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 4) PM에 들어가 있는 공정 전 웨이퍼: 공정 시작. 끝나기를 여기서 기다리지 않는다
+                // 5) PM에 들어가 있는 공정 전 웨이퍼: 공정 시작. 끝나기를 여기서 기다리지 않는다
                 ProcessChamber? ready = recovering ? null : ReadyChamber();
                 if (ready is not null)
                 {
@@ -605,7 +617,7 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 5) 공정이 끝난(또는 중단된) 웨이퍼 반출. 회수 중에는 PM에 있는 웨이퍼를 상태와 상관없이 전부 꺼낸다
+                // 6) 공정이 끝난(또는 중단된) 웨이퍼 반출. 회수 중에는 PM에 있는 웨이퍼를 상태와 상관없이 전부 꺼낸다
                 ProcessChamber? done = processChambers.FirstOrDefault(pm => pm.Wafer is not null
                                                                             && (recovering || pm.Wafer.State is WaferState.Processed or WaferState.Aborted));
                 if (done is not null)
@@ -618,10 +630,10 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 6) Stop 요청: 밖에 나와 있는 웨이퍼가 없으면 끝낸다. 랏은 진행 상태로 남아 다음 Run에서 이어진다
+                // 7) Stop 요청: 밖에 나와 있는 웨이퍼가 없으면 끝낸다. 랏은 진행 상태로 남아 다음 Run에서 이어진다
                 if (StopRequested && !InFlight) break;
 
-                // 7) 빈 PM이 있으면 새 웨이퍼 투입 (Stop 요청 중에는 넣지 않는다)
+                // 8) 빈 PM이 있으면 새 웨이퍼 투입 (Stop 요청 중에는 넣지 않는다)
                 if (!recovering && !StopRequested && NextInsert() is (ProcessChamber free, Wafer next))
                 {
                     foreach (Step step in MoveToChamber(free, next))
@@ -632,7 +644,7 @@ namespace FabStack.Cluster
                     continue;
                 }
 
-                // 8) 할 일이 없으면 공정이 끝나기를 기다린다
+                // 9) 할 일이 없으면 공정이 끝나기를 기다린다
                 yield return WaitFor("공정 완료 대기", () => AnyProcessDone || ReadyChamber() is not null || (StopRequested && !InFlight));
             }
 
