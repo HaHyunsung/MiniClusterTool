@@ -73,19 +73,39 @@ namespace FabStack.Cluster.App.ViewModels
         public ObservableCollection<string> ProcessChoices { get; }
         public ObservableCollection<string> ChamberChoices { get; }
 
-        // 웨이퍼를 넣었는데 레시피가 비어 있으면 목록의 첫 번째로 채운다(빈 칸으로 저장하려다 검증에 걸리는 일을 줄인다)
+        // 웨이퍼를 넣으면 레시피는 목록의 첫 번째, 챔버는 자동에서 시작한다(빈 칸으로 저장하려다 검증에 걸리는 일을 줄인다).
+        // 웨이퍼를 빼면 고른 값을 지운다: 꺼진 칸에 예전 값이 남아 보이지 않고, 다시 넣었을 때 예전 값이 되살아나지 않는다
         public bool HasWafer
         {
             get => hasWafer;
             set
             {
-                if (SetProperty(ref hasWafer, value) && value && ProcessRecipe is null)
-                    ProcessRecipe = ProcessChoices.FirstOrDefault();
+                if (!SetProperty(ref hasWafer, value)) return;
+
+                if (value)
+                {
+                    ProcessRecipe ??= ProcessChoices.FirstOrDefault();
+                }
+                else
+                {
+                    ProcessRecipe = null;
+                    chamber = RecipeViewModel.AutoChamber;
+                }
+                OnPropertyChanged(nameof(Chamber));
             }
         }
 
         public string? ProcessRecipe { get => processRecipe; set => SetProperty(ref processRecipe, value); }
-        public string Chamber { get => chamber; set => SetProperty(ref chamber, value ?? RecipeViewModel.AutoChamber); }
+
+        // 웨이퍼가 없는 슬롯은 null(콤보 상자가 빈 칸으로 보인다). 화면이 빈 값을 되돌려 써도 무시한다
+        public string? Chamber
+        {
+            get => hasWafer ? chamber : null;
+            set
+            {
+                if (value is not null) SetProperty(ref chamber, value);
+            }
+        }
         #endregion
 
         #region Constructor

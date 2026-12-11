@@ -550,7 +550,17 @@ namespace FabStack.Core.Tests
             Assert.Equal(new[] { "Demo-Lot", "Half" }, main.LotRecipeNames);    // 상단 선택 목록에도 바로 보인다
             Assert.Equal("Demo-Lot", main.SelectedLotRecipe);                   // 고른 것은 바뀌지 않는다
 
+            // 웨이퍼를 뺀 슬롯은 고른 값이 지워져 빈 칸이 되고, 다시 넣으면 첫 번째 레시피와 자동 챔버에서 시작한다
+            LotSlotRowViewModel third = recipe.LotSlots[2];
+            Assert.Equal(("Demo", "PM2"), (third.ProcessRecipe, third.Chamber));
+            third.HasWafer = false;
+            Assert.Equal((null, null), (third.ProcessRecipe, third.Chamber));
+            third.HasWafer = true;
+            Assert.Equal(("Demo", "자동"), (third.ProcessRecipe, third.Chamber));
+            Assert.Equal((null, null), (recipe.LotSlots[4].ProcessRecipe, recipe.LotSlots[4].Chamber));     // 처음부터 빈 슬롯
+
             recipe.ClearAllCommand.Execute(null);
+            Assert.All(recipe.LotSlots, row => Assert.Equal((null, null), (row.ProcessRecipe, row.Chamber)));
             recipe.SaveLotCommand.Execute(null);
             Assert.Contains("웨이퍼가 있는 슬롯이 없음", recipe.LotMessage);
             Assert.Equal(1, lotRecipes.GetLatest("Half")!.Version);
