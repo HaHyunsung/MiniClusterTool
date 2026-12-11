@@ -366,7 +366,7 @@ namespace FabStack.Core.Tests
         public void Recipe_ProcessSave_ValidatesAndAddsVersion()
         {
             RecipeViewModel recipe = main.Recipe;
-            main.SelectedTab = 2;                                       // 레시피 탭을 열면 목록을 읽는다
+            main.SelectedTab = 3;                                       // 레시피 탭을 열면 목록을 읽는다
             Assert.Equal(new[] { "Demo" }, recipe.ProcessNames);
             Assert.Equal("Demo", recipe.SelectedProcess);
             Assert.Equal(200, recipe.Temperature);
@@ -427,6 +427,87 @@ namespace FabStack.Core.Tests
             Assert.Equal(1, recipes.GetLatest("Hot")!.Version);
         }
 
+        // 공정 진행 화면: 랏의 슬롯별 위치·상태와, 챔버가 돌리는 레시피의 현재 스텝·시간을 보여 준다
+        [Fact]
+        public void Progress_ShowsLotSlotsAndChamberStepTimes()
+        {
+            ProcessRecipe ald = new ProcessRecipe("ALD", Temperature: 200,
+                Steps: new[]
+                {
+                    new ProcessStep(new[] { true, false, false }, TimeSpan.FromSeconds(1)),
+                    new ProcessStep(new[] { false, false, true }, TimeSpan.FromSeconds(1.5)),
+                    new ProcessStep(new[] { true, false, true }, TimeSpan.FromSeconds(2))
+                },
+                RampTimeout: TimeSpan.FromSeconds(15), Version: 3);
+
+            ClusterSnapshot sample = Sample();
+            DateTimeOffset startedAt = new(2026, 1, 1, 9, 29, 0, TimeSpan.Zero);
+            session.Snapshot = sample with
+            {
+                Lot = Lot(LotState.Running,
+                          new SlotSnapshot(1, true, true, WaferState.Processed, "ALD v3", "자동", "PM2"),
+                          new SlotSnapshot(2, true, false, WaferState.Processing, "ALD v3", "PM1"),
+                          new SlotSnapshot(3, false, false, WaferState.Unprocessed, "", "")) with { StartedAt = startedAt, Elapsed = TimeSpan.FromSeconds(65) },
+                Chambers = new[]
+                {
+                    sample.Chambers[0] with
+                    {
+                        Temperature = 199.5,
+                        Progress = new ProcessProgress(ald, 2, ProcessPhase.Holding, 2, TimeSpan.FromSeconds(0.6), TimeSpan.FromSeconds(4.2))
+                    },
+                    sample.Chambers[1]
+                }
+            };
+            main.Refresh();
+            ProgressViewModel progress = main.Progress;
+
+            Assert.Equal(("LOT-T", "진행 중", "Demo-Lot v2", "1분 05초", "완료 1 / 2"),
+                         (progress.LotIdText, progress.LotStateText, progress.LotRecipeText, progress.ElapsedText, progress.ProgressText));
+            Assert.Equal(startedAt.ToLocalTime().ToString("HH:mm:ss"), progress.StartedText);
+            Assert.Equal(new[] { 1, 2, 3 }, progress.Slots.Select(row => row.Number));
+            LotRunRowViewModel first = progress.Slots[0];
+            Assert.Equal(("완료", "ALD v3", "자동", "PM2", "카세트", false), (first.StateText, first.RecipeText, first.ChamberText, first.ProcessedByText, first.LocationText, first.IsOut));
+            LotRunRowViewModel second = progress.Slots[1];
+            Assert.Equal(("공정 중", "PM1", "PM1", true), (second.StateText, second.ChamberText, second.LocationText, second.IsOut));      // Sample의 PM1에 2번 웨이퍼가 있다
+            Assert.Equal((false, "", ""), (progress.Slots[2].HasWafer, progress.Slots[2].StateText, progress.Slots[2].LocationText));
+
+            ChamberRunViewModel pm1 = progress.Chambers[0];
+            Assert.Equal(("PM1", "공정 중", "W2", "ALD v3", "199.5 / 200 ℃"), (pm1.Name, pm1.StatusText, pm1.WaferText, pm1.RecipeText, pm1.TemperatureText));
+            Assert.Equal(("스텝 2 / 3 유지", "0.6 / 1.5 초", "4.2초", "2.9초"), (pm1.PhaseText, pm1.StepTimeText, pm1.ElapsedText, pm1.RemainingText));
+            Assert.Equal(0.4, pm1.StepFraction, 3);
+            Assert.Equal(new[] { "Gas1", "Gas3", "Gas1 + Gas3" }, pm1.Steps.Select(row => row.GasText));
+            Assert.Equal(new[] { "1.0", "1.5", "2.0" }, pm1.Steps.Select(row => row.SecondsText));
+            Assert.Equal(new[] { "완료", "진행", "" }, pm1.Steps.Select(row => row.StatusText));
+            Assert.Equal(new[] { "1.0", "0.6", "" }, pm1.Steps.Select(row => row.ElapsedText));
+            Assert.Equal(new[] { false, true, false }, pm1.Steps.Select(row => row.IsCurrent));
+
+            ChamberRunViewModel pm2 = progress.Chambers[1];
+            Assert.Equal(("PM2", "공정 없음", "-", "-"), (pm2.Name, pm2.StatusText, pm2.RecipeText, pm2.PhaseText));
+            Assert.Empty(pm2.Steps);
+
+            // 끝난 공정은 걸린 시간과 함께 끝난 모습으로 남는다
+            session.Snapshot = session.Snapshot with
+            {
+                Chambers = new[]
+                {
+                    session.Snapshot.Chambers[0] with { Progress = new ProcessProgress(ald, 2, ProcessPhase.Done, 3, TimeSpan.Zero, TimeSpan.FromSeconds(8.4)) },
+                    sample.Chambers[1]
+                }
+            };
+            StepRunRowViewModel kept = pm1.Steps[0];
+            main.Refresh();
+            Assert.Same(kept, pm1.Steps[0]);                            // 같은 레시피면 줄을 다시 만들지 않는다
+            Assert.Equal(("완료", "완료", "-", "8.4초", "-"), (pm1.StatusText, pm1.PhaseText, pm1.StepTimeText, pm1.ElapsedText, pm1.RemainingText));
+            Assert.All(pm1.Steps, row => Assert.True(row.IsDone));
+
+            // 랏이 없을 때
+            session.Snapshot = Sample();
+            main.Refresh();
+            Assert.Equal(("-", "투입 대기", "-", "-", "-", "-"),
+                         (progress.LotIdText, progress.LotStateText, progress.LotRecipeText, progress.StartedText, progress.ElapsedText, progress.ProgressText));
+            Assert.Equal("공정 없음", pm1.StatusText);
+        }
+
         // 레시피 삭제: 쓰이고 있으면 막고, 지우기 전에 한 번 더 묻고, 지우면 목록과 상단 선택에서 사라진다
         [Fact]
         public void Recipe_Delete_BlockedWhileUsed_AsksFirst_ThenRemovesFromLists()
@@ -436,7 +517,7 @@ namespace FabStack.Core.Tests
             RecipeViewModel recipe = vm.Recipe;
             session.Snapshot = Sample();
             vm.Refresh();
-            vm.SelectedTab = 2;
+            vm.SelectedTab = 3;
             Assert.Equal(("Demo", "Demo-Lot"), (recipe.SelectedProcess, recipe.SelectedLot));
 
             // Lot 레시피가 쓰는 Process 레시피는 지울 수 없다(묻지도 않는다)
@@ -498,7 +579,7 @@ namespace FabStack.Core.Tests
             lotRecipes.SaveNewVersion(new LotRecipe("Demo-Lot", new[] { new LotSlot(1, "Hot") }));    // v2는 Hot만 쓴다. 랏은 v1(Demo)로 도는 중
             session.Snapshot = Sample() with { Lot = Lot(LotState.Running) with { RecipeVersion = 1 } };
             main.Refresh();
-            main.SelectedTab = 2;
+            main.SelectedTab = 3;
 
             main.Recipe.SelectedProcess = "Demo";
             main.Recipe.DeleteProcessCommand.Execute(null);
@@ -517,7 +598,7 @@ namespace FabStack.Core.Tests
         public void Recipe_LotSave_ValidatesSlots_AndUpdatesTopBarList()
         {
             RecipeViewModel recipe = main.Recipe;
-            main.SelectedTab = 2;
+            main.SelectedTab = 3;
             Assert.Equal("Demo-Lot", recipe.SelectedLot);
             Assert.Equal(new[] { 1, 2, 3, 4, 5 }, recipe.LotSlots.Select(row => row.Number));       // 카세트 슬롯 수만큼
             Assert.Equal(new[] { true, true, false, false, false }, recipe.LotSlots.Select(row => row.HasWafer));

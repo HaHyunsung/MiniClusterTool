@@ -17,8 +17,8 @@ namespace FabStack.Cluster.App.ViewModels
     {
         #region Fields
         private const int MessageLimit = 100;
-        private const int RecipeTab = 2;
-        private const int HistoryTab = 3;
+        private const int RecipeTab = 3;        // 탭 순서: Overview, 공정 진행, Manual, 레시피, 알람·이력
+        private const int HistoryTab = 4;
 
         private readonly IClusterSession session;
         private readonly ILotRecipeRepository lotRecipes;
@@ -54,6 +54,7 @@ namespace FabStack.Cluster.App.ViewModels
         #region Properties
         public OverviewViewModel Overview { get; } = new();
         public ManualViewModel Manual { get; }
+        public ProgressViewModel Progress { get; } = new();
         public RecipeViewModel Recipe { get; }
         public HistoryViewModel History { get; }
 
@@ -209,6 +210,7 @@ namespace FabStack.Cluster.App.ViewModels
 
             ApplyAlarms(snapshot);
             Overview.Apply(snapshot);
+            Progress.Apply(snapshot);
             Manual.Apply(snapshot);
 
             if (SelectedTab == HistoryTab) _ = History.RefreshIfDue();

@@ -185,6 +185,56 @@ namespace FabStack.Core.Tests
             Assert.Null(pm.Fault);
         }
 
+        // 진행 상황: 단계와 스텝 번호, 스텝 유지 시간, 공정 시작부터의 시간을 내놓는다. 끝나면 걸린 시간에서 멈춘다
+        [Fact]
+        public void Progress_ReportsPhaseStepAndElapsedTimes_AndFreezesWhenDone()
+        {
+            ToIdleAtVacuum();
+            Assert.Null(pm.Progress);                                   // 공정한 적이 없다
+            ProcessRecipe two = recipe with
+            {
+                Steps = new[]
+                {
+                    new ProcessStep(new[] { true, false, false }, TimeSpan.FromMilliseconds(300)),
+                    new ProcessStep(new[] { false, false, true }, TimeSpan.FromMilliseconds(400))
+                }
+            };
+            pm.Wafer = new Wafer(7, two);
+
+            Assert.True(pm.RequestProcess(two));
+            RunUntil(() => pm.Progress?.Phase == ProcessPhase.Ramping, TimeSpan.FromSeconds(1));
+            ProcessProgress ramping = pm.Progress!;
+            Assert.Same(two, ramping.Recipe);
+            Assert.Equal((7, 0, TimeSpan.Zero), (ramping.WaferId, ramping.StepNumber, ramping.StepElapsed));
+
+            RunUntil(() => pm.Progress!.Phase == ProcessPhase.GasSwitching, TimeSpan.FromSeconds(3));
+            Assert.Equal(1, pm.Progress!.StepNumber);                   // 가스 밸브를 맞추는 동안에는 유지 시간이 흐르지 않는다
+            Assert.Equal(TimeSpan.Zero, pm.Progress.StepElapsed);
+
+            RunUntil(() => pm.Progress!.Phase == ProcessPhase.Holding, TimeSpan.FromSeconds(1));
+            scanCycle.RunScans(TimeSpan.FromMilliseconds(100));
+            ProcessProgress holding = pm.Progress!;
+            Assert.Equal((1, ProcessPhase.Holding), (holding.StepNumber, holding.Phase));
+            Assert.InRange(holding.StepElapsed, TimeSpan.FromMilliseconds(90), TimeSpan.FromMilliseconds(120));
+            Assert.True(holding.Elapsed > holding.StepElapsed);         // 공정 시간에는 승온과 밸브 동작도 들어간다
+
+            RunUntil(() => pm.Progress!.StepNumber == 2 && pm.Progress.Phase == ProcessPhase.Holding, TimeSpan.FromSeconds(2));
+            Assert.True(pm.Progress!.StepElapsed < TimeSpan.FromMilliseconds(50));      // 스텝이 바뀌면 유지 시간은 0부터 다시 센다
+
+            RunUntil(() => pm.Progress!.Phase == ProcessPhase.Done, TimeSpan.FromSeconds(3));
+            ProcessProgress done = pm.Progress!;
+            Assert.Equal((2, TimeSpan.Zero), (done.StepNumber, done.StepElapsed));
+            Assert.True(done.Elapsed >= TimeSpan.FromMilliseconds(700));
+            scanCycle.RunScans(TimeSpan.FromSeconds(1));
+            Assert.Equal(done.Elapsed, pm.Progress!.Elapsed);           // 끝난 뒤에는 더 흐르지 않는다
+            Assert.Equal(1, pm.ProcessCount);
+
+            // Abort하면 진행 표시도 지운다
+            Assert.True(pm.Abort());
+            RunUntil(() => pm.State == OperationState.Aborted, TimeSpan.FromSeconds(3));
+            Assert.Null(pm.Progress);
+        }
+
         // 스텝이 없거나 가스 수가 챔버와 다른 레시피는 받지 않는다
         [Fact]
         public void RequestProcess_RejectsRecipeThatDoesNotFitChamber()

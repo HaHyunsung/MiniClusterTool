@@ -191,10 +191,14 @@
             </Border>
         </Grid>
 
-        <!-- 가운데: 화면 네 개. 레시피와 알람·이력은 탭을 열 때 DB에서 읽는다(MainViewModel.SelectedTab) -->
+        <!-- 가운데: 화면 다섯 개. 레시피와 알람·이력은 탭을 열 때 DB에서 읽는다(MainViewModel.SelectedTab).
+             탭 순서를 바꾸면 MainViewModel의 RecipeTab·HistoryTab 번호도 맞춘다 -->
         <TabControl Margin="10" Background="{StaticResource PageBrush}" SelectedIndex="{Binding SelectedTab}">
             <TabItem Header="Overview" Padding="18,6">
                 <views:OverviewView DataContext="{Binding Overview}" />
+            </TabItem>
+            <TabItem Header="공정 진행" Padding="18,6">
+                <views:ProgressView DataContext="{Binding Progress}" />
             </TabItem>
             <TabItem Header="Manual" Padding="18,6">
                 <views:ManualView DataContext="{Binding Manual}" />

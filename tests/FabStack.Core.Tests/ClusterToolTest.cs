@@ -137,9 +137,17 @@ namespace FabStack.Core.Tests
         {
             Build(slotCount: 5);
             StartTool();
+            Assert.Null(tool.LotStartedAt);                             // 시작 전에는 랏 시간이 없다
+            Assert.Null(tool.LotElapsed);
+            DateTimeOffset startedAt = clock.Now;
             StartLot(TestLots.Job(1, TestLots.Process()));
+            Assert.Equal(startedAt, tool.LotStartedAt);
 
             RunLotToEnd(TimeSpan.FromSeconds(60));
+            TimeSpan took = tool.LotElapsed!.Value;
+            Assert.True(took > TimeSpan.FromSeconds(1));
+            scanCycle.RunScans(TimeSpan.FromSeconds(1));
+            Assert.Equal(took, tool.LotElapsed);                        // 끝난 랏은 걸린 시간에서 멈춘다
 
             Wafer wafer = Cassette.Wafers[0];
             Assert.Equal(WaferState.Processed, wafer.State);

@@ -1,0 +1,33 @@
+﻿<UserControl x:Class="FabStack.Cluster.Ui.Views.ProgressView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:controls="clr-namespace:FabStack.Cluster.Ui.Controls"
+             mc:Ignorable="d" d:DesignWidth="1400" d:DesignHeight="640">
+    <!-- DataContext: ProgressViewModel.
+         왼쪽: 랏 진행(LotRunPanel) - Lot 레시피대로 슬롯마다 어디까지 했는지.
+         오른쪽: 챔버마다 공정 진행(ProcessRunPanel) - 돌고 있는 Process 레시피의 현재 스텝과 시간. 챔버 수만큼 같은 폭으로 나란히 놓인다.
+         이 화면은 놓을 자리만 정한다. 모양을 고치려면 Controls 폴더의 두 XAML을 열면 된다 -->
+    <Grid Margin="6">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="5*" />
+            <ColumnDefinition Width="7*" />
+        </Grid.ColumnDefinitions>
+
+        <controls:LotRunPanel Grid.Column="0" />
+
+        <ItemsControl Grid.Column="1" ItemsSource="{Binding Chambers}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Rows="1" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <controls:ProcessRunPanel Margin="8,0,0,0" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </Grid>
+</UserControl>

@@ -67,6 +67,7 @@ namespace FabStack.Cluster
         private readonly IClock clock;                  // 처리 이력 시각용 (상태머신의 이력 시각과 같은 예외)
         private Move? move;
         private DateTimeOffset lotStartedAt;
+        private DateTimeOffset lotEndedAt;
         private bool recovering;                        // Abort로 멈춘 랏: 다음 Run에서 웨이퍼를 회수하고 랏을 끝낸다
         #endregion
 
@@ -83,6 +84,15 @@ namespace FabStack.Cluster
         public Wafer? CarriedWafer => move is { Stage: MoveStage.OnArm } ? move.Wafer : null;   // 로봇이 들고 있는 웨이퍼
 
         // 랏 조작 조건. 막힌 이유를 화면이 그대로 보여 준다
+        // 랏을 시작한 시각과 그때부터 흐른 시간(끝난 랏은 걸린 시간). 시작 전이면 null
+        public DateTimeOffset? LotStartedAt => LotState is LotState.Running or LotState.Completed ? lotStartedAt : null;
+        public TimeSpan? LotElapsed => LotState switch
+        {
+            LotState.Running => clock.Now - lotStartedAt,
+            LotState.Completed => lotEndedAt - lotStartedAt,
+            _ => null
+        };
+
         public Permissive LoadPermissive { get; } = new();
         public Permissive StartPermissive { get; } = new();
         public Permissive UnloadPermissive { get; } = new();
@@ -228,6 +238,7 @@ namespace FabStack.Cluster
         {
             Cassette cassette = Cassette!;
             RecordLot(cassette.Wafers.All(wafer => wafer.State == WaferState.Processed) ? LotResult.Completed : LotResult.Aborted);
+            lotEndedAt = clock.Now;
             LotState = LotState.Completed;
             recovering = false;
             return true;
