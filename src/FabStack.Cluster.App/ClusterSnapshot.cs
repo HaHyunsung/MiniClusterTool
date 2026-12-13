@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using FabStack.Core;
 
 namespace FabStack.Cluster.App
@@ -93,7 +94,8 @@ namespace FabStack.Cluster.App
         double TargetTemperature,
         HeaterState Heater,
         bool Processing,                // 공정 요청 처리 중
-        int ProcessCount);
+        int ProcessCount,
+        ProcessProgress? Progress = null);      // 처리 중이거나 방금 끝낸 공정의 진행 상황. 없으면 null
 
     // 카세트 슬롯 한 칸. HasWafer가 false면 빈 슬롯, Present가 false면 그 웨이퍼가 장비 안에 나가 있다
     public sealed record SlotSnapshot(
@@ -119,7 +121,8 @@ namespace FabStack.Cluster.App
         string UnloadBlocked,
         bool Recovering = false,        // Abort로 멈춘 랏. 다시 Run하면 웨이퍼를 회수하고 랏을 끝낸다
         bool CanReset = false,          // 데이터 리셋 가능 여부와 막힌 이유
-        string ResetBlocked = "");
+        string ResetBlocked = "",
+        TimeSpan? Elapsed = null);              // 랏을 시작하고 흐른 시간. 끝난 랏은 걸린 시간, 시작 전이면 null
 
     public sealed record ToolSnapshot(OperationState State, string? Step, string? Fault, bool CanHome, bool CanRun, bool CanStop,
                                       string RunBlocked);      // Run이 장비 조건으로 막혀 있으면 그 이유

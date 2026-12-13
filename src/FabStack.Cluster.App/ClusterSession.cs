@@ -219,7 +219,8 @@ namespace FabStack.Cluster.App
                 tool.LoadPermissive.IsAllowed, tool.LoadPermissive.BlockedReasonsText,
                 tool.StartPermissive.IsAllowed, tool.StartPermissive.BlockedReasonsText,
                 tool.UnloadPermissive.IsAllowed, tool.UnloadPermissive.BlockedReasonsText,
-                tool.Recovering, tool.ResetPermissive.IsAllowed, tool.ResetPermissive.BlockedReasonsText);
+                tool.Recovering, tool.ResetPermissive.IsAllowed, tool.ResetPermissive.BlockedReasonsText,
+                tool.LotElapsed);
 
             return new ClusterSnapshot(
                 Connected: connected(),
@@ -234,7 +235,7 @@ namespace FabStack.Cluster.App
                                                tm.Robot.Fault is not null, tm.Robot.Target?.Name),
                 Chambers: tool.ProcessChambers.Select(pm => new ProcessChamberSnapshot(
                     Module(pm, pm.Chamber, pm.Wafer), Gate(pm.Gate), pm.GasValves.Select(Gate).ToList(),
-                    pm.Heater.Temperature, pm.Heater.Target, pm.Heater.State, pm.ProcessRequested, pm.ProcessCount)).ToList(),
+                    pm.Heater.Temperature, pm.Heater.Target, pm.Heater.State, pm.ProcessRequested, pm.ProcessCount, pm.Progress)).ToList(),
                 Alarms: alarms.Active.OrderByDescending(alarm => alarm.Severity).ThenBy(alarm => alarm.RaisedAt).ToList());
         }
 

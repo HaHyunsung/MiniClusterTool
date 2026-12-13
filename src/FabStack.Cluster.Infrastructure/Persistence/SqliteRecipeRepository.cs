@@ -7,7 +7,8 @@ using Microsoft.Data.Sqlite;
 
 namespace FabStack.Cluster.Infrastructure
 {
-    // Process 레시피 저장소. 새 버전은 INSERT만 하고 기존 버전 행은 건드리지 않는다
+    // Process 레시피 저장소. 새 버전은 INSERT만 하고 기존 버전 행은 건드리지 않는다.
+    // 삭제는 Recipe.DeletedAt을 적는 숨김이고, 이력이 참조하지 않으면 행까지 지운다(SqliteDatabase.PurgeDeletedRecipes)
     public sealed class SqliteRecipeRepository : IRecipeRepository
     {
         #region Fields
@@ -33,17 +34,18 @@ namespace FabStack.Cluster.Infrastructure
         public IReadOnlyList<string> GetNames()
         {
             using SqliteConnection connection = database.Open();
-            return connection.Query<string>("SELECT Name FROM Recipe ORDER BY Name;").ToList();
+            return connection.Query<string>("SELECT Name FROM Recipe WHERE DeletedAt IS NULL ORDER BY Name;").ToList();
         }
 
         public ProcessRecipe? GetLatest(string name)
         {
             using SqliteConnection connection = database.Open();
             VersionRow? row = connection.QuerySingleOrDefault<VersionRow>(
-                SelectVersion + " WHERE r.Name = @name ORDER BY rv.Version DESC LIMIT 1;", new { name });
+                SelectVersion + " WHERE r.Name = @name AND r.DeletedAt IS NULL ORDER BY rv.Version DESC LIMIT 1;", new { name });
             return row is null ? null : ToRecipe(connection, row);
         }
 
+        // 이력이 가리키는 조건을 읽는 데 쓰이므로 삭제(숨김)한 레시피의 버전도 돌려준다
         public ProcessRecipe? Get(string name, int version)
         {
             using SqliteConnection connection = database.Open();
@@ -55,7 +57,7 @@ namespace FabStack.Cluster.Infrastructure
         public IReadOnlyList<ProcessRecipe> GetVersions(string name)
         {
             using SqliteConnection connection = database.Open();
-            return connection.Query<VersionRow>(SelectVersion + " WHERE r.Name = @name ORDER BY rv.Version;", new { name })
+            return connection.Query<VersionRow>(SelectVersion + " WHERE r.Name = @name AND r.DeletedAt IS NULL ORDER BY rv.Version;", new { name })
                              .Select(row => ToRecipe(connection, row))
                              .ToList();
         }
@@ -67,6 +69,7 @@ namespace FabStack.Cluster.Infrastructure
 
             connection.Execute("INSERT OR IGNORE INTO Recipe (Name) VALUES (@Name);", new { recipe.Name }, transaction);
             long recipeId = connection.ExecuteScalar<long>("SELECT Id FROM Recipe WHERE Name = @Name;", new { recipe.Name }, transaction);
+            connection.Execute("UPDATE Recipe SET DeletedAt = NULL WHERE Id = @recipeId;", new { recipeId }, transaction);     // 삭제했던 이름이면 되살린다
             int version = connection.ExecuteScalar<int>(
                 "SELECT COALESCE(MAX(Version), 0) + 1 FROM RecipeVersion WHERE RecipeId = @recipeId;", new { recipeId }, transaction);
 
@@ -101,6 +104,22 @@ namespace FabStack.Cluster.Infrastructure
 
             transaction.Commit();
             return recipe with { Version = version };
+        }
+
+        public RecipeDeleteResult Delete(string name)
+        {
+            using SqliteConnection connection = database.Open();
+            using SqliteTransaction transaction = connection.BeginTransaction();
+
+            int hidden = connection.Execute("UPDATE Recipe SET DeletedAt = @now WHERE Name = @name AND DeletedAt IS NULL;",
+                                            new { name, now = SqliteDatabase.ToMs(clock.Now) }, transaction);
+            if (hidden == 0) return RecipeDeleteResult.NotFound;
+
+            SqliteDatabase.PurgeDeletedRecipes(connection, transaction);
+            bool remains = connection.ExecuteScalar<long>("SELECT COUNT(*) FROM Recipe WHERE Name = @name;", new { name }, transaction) > 0;
+
+            transaction.Commit();
+            return remains ? RecipeDeleteResult.Hidden : RecipeDeleteResult.Removed;
         }
 
         // 버전 한 행에 스텝과 스텝별 가스를 붙여 레시피 한 벌로 만든다

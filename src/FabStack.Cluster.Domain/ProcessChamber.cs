@@ -12,6 +12,22 @@ namespace FabStack.Cluster
         CloseGate = 3       // 슬롯 게이트 닫기
     }
 
+    // 공정 요청 하나가 지금 어느 단계인가 (화면 표시용)
+    public enum ProcessPhase
+    {
+        Preparing = 0,      // 게이트 닫기
+        Ramping = 1,        // 승온
+        GasSwitching = 2,   // 스텝의 가스 밸브 맞추기
+        Holding = 3,        // 스텝 유지 (StepElapsed가 흐른다)
+        Finishing = 4,      // 가스 닫기
+        Done = 5            // 정상 완료. 다음 공정이 시작되거나 Abort될 때까지 남는다
+    }
+
+    // 공정 진행 상황. StepNumber는 진행 중인 스텝(1부터)이고 승온까지는 0, 스텝이 끝난 뒤에는 마지막 스텝 번호다.
+    // StepElapsed는 그 스텝의 유지 시간이 흐른 만큼(유지 전이면 0), Elapsed는 공정 요청을 처리하기 시작한 때부터(Done이면 걸린 시간)
+    public sealed record ProcessProgress(ProcessRecipe Recipe, int? WaferId, ProcessPhase Phase, int StepNumber,
+                                         TimeSpan StepElapsed, TimeSpan Elapsed);
+
     // 공정 모듈. 슬롯 게이트 1개 + 진공 챔버 + 히터 + 가스 밸브 N개.
     // Running은 먼저 진공까지 펌핑한 뒤, 외부 요청을 기다렸다가 한 번에 하나씩 처리한다. 요청은 장비 계층(ClusterTool)이 낸다.
     public sealed class ProcessChamber : ModuleBase
@@ -22,9 +38,15 @@ namespace FabStack.Cluster
         private readonly IHeater heater;
         private readonly IReadOnlyList<IValve> gasValves;
         private readonly OnDelayTimer holdTimer;
+        private readonly OnDelayTimer processTimer;         // 공정 요청 처리 시작부터의 시간 (진행 표시용)
         private ProcessChamberRequest request;
         private ProcessRecipe? recipe;
         private bool pumping;
+        private ProcessRecipe? progressRecipe;              // 진행 표시: 처리 중이거나 방금 끝낸 레시피. 없으면 null
+        private int? progressWaferId;
+        private ProcessPhase phase;
+        private int stepNumber;
+        private TimeSpan finishedElapsed;                   // 끝난 공정이 걸린 시간
         #endregion
 
         #region Properties
@@ -37,6 +59,12 @@ namespace FabStack.Cluster
         public bool ProcessRequested => request == ProcessChamberRequest.Process;
         public bool Busy => pumping || request != ProcessChamberRequest.None;
         public int ProcessCount { get; private set; }           // 정상 완료한 공정 횟수
+
+        // 처리 중이거나 방금 끝낸 공정의 진행 상황. 공정한 적이 없거나 Abort된 뒤에는 null
+        public ProcessProgress? Progress => progressRecipe is null ? null
+            : new ProcessProgress(progressRecipe, progressWaferId, phase, stepNumber,
+                                  phase == ProcessPhase.Holding ? holdTimer.ElapsedTime() : TimeSpan.Zero,
+                                  phase == ProcessPhase.Done ? finishedElapsed : processTimer.ElapsedTime());
         public Wafer? Wafer { get; set; }                       // 안에 있는 웨이퍼. 장비 계층이 이송 완료 시 옮겨 적는다
         #endregion
 
@@ -50,6 +78,7 @@ namespace FabStack.Cluster
             this.heater = heater;
             this.gasValves = gasValves;
             holdTimer = new OnDelayTimer(clock);
+            processTimer = new OnDelayTimer(clock);
 
             AddComponent(gate);
             foreach (IFaultSource component in chamber.Components)
@@ -119,6 +148,8 @@ namespace FabStack.Cluster
             recipe = null;
             pumping = false;
             holdTimer.Stop();
+            processTimer.Stop();
+            progressRecipe = null;
             return true;
         }
 
@@ -131,6 +162,7 @@ namespace FabStack.Cluster
         private bool BeginHold()
         {
             holdTimer.Tick();
+            phase = ProcessPhase.Holding;
             return true;
         }
 
@@ -141,9 +173,17 @@ namespace FabStack.Cluster
         }
 
         // 게이트 닫기 → 승온 → 스텝마다(가스 밸브 맞추기 → 유지) → 가스 닫기. 히터는 다음 웨이퍼를 위해 켠 채로 둔다
+        // 진행 표시(phase, stepNumber)는 스텝을 내놓기 직전에 고친다: 앞 스텝이 끝난 바로 그 스캔에 다음 단계로 넘어간다
         private IEnumerable<Step> Process(ProcessRecipe current)
         {
+            progressRecipe = current;
+            progressWaferId = Wafer?.Id;
+            stepNumber = 0;
+            processTimer.Tick();
+
+            phase = ProcessPhase.Preparing;
             yield return new Step($"{gate.Name} 닫기", Action: gate.Close, Until: () => gate.State == ValveState.Closed);
+            phase = ProcessPhase.Ramping;
             yield return new Step($"{heater.Name} 승온", Action: () => heater.On(current.Temperature),
                                   Until: () => heater.State == HeaterState.AtTarget, Timeout: current.RampTimeout);
 
@@ -151,6 +191,8 @@ namespace FabStack.Cluster
             {
                 ProcessStep recipeStep = current.Steps[n];
                 string label = $"스텝 {n + 1}/{current.Steps.Count}";
+                stepNumber = n + 1;
+                phase = ProcessPhase.GasSwitching;
 
                 // 이번 스텝에 닫혀 있어야 할 밸브를 먼저 닫고, 열려 있어야 할 밸브를 연다. 이미 그 상태인 밸브는 건너뛴다
                 for (int i = 0; i < gasValves.Count; i++)
@@ -171,8 +213,12 @@ namespace FabStack.Cluster
                 holdTimer.Stop();
             }
 
+            phase = ProcessPhase.Finishing;
             foreach (Step step in CloseGases()) yield return step;
 
+            finishedElapsed = processTimer.ElapsedTime();
+            processTimer.Stop();
+            phase = ProcessPhase.Done;
             ProcessCount++;
             recipe = null;
         }

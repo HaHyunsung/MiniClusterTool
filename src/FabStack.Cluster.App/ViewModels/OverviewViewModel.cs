@@ -285,6 +285,7 @@ namespace FabStack.Cluster.App.ViewModels
         public RobotViewModel Robot { get; } = new();
         public ObservableCollection<ChamberViewModel> Chambers { get; } = new();        // PM들
         public ObservableCollection<ChamberViewModel> Modules { get; } = new();         // 상태 목록용: LL, TM, PM들
+        public ProgressViewModel Progress { get; } = new();                             // 진행 현황: Lot 한 줄 + PM마다 한 줄
 
         // LL 안의 카세트
         public ObservableCollection<SlotViewModel> Slots { get; } = new();              // 위 칸이 높은 번호
@@ -313,6 +314,8 @@ namespace FabStack.Cluster.App.ViewModels
                 Modules.Add(Transfer);
                 foreach (ChamberViewModel chamber in Chambers) Modules.Add(chamber);
             }
+
+            Progress.Apply(snapshot);
 
             LotSnapshot lot = snapshot.Lot;
             IReadOnlyList<SlotSnapshot> slots = lot.Slots;
